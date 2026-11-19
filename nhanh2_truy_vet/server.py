@@ -13,9 +13,12 @@ import bao_cao_v2 as BC2    # noqa: E402
 import xep_hang as XH       # noqa: E402
 import xep_hang_v3 as XH3   # noqa: E402
 import bao_cao_v3 as BC3    # noqa: E402
+import xep_hang_v4 as XH4   # noqa: E402
+import bao_cao_v4 as BC4    # noqa: E402
+import do_phu as DP         # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
-VERSION = 'mcp_truy_vet_v3.2 (Bước 35, 11/2026; lõi đồ thị v3.1b không đổi; thêm bao_cao_v3 và xep_hang_loi_v3 cho đầu ra truy_vet_v3; các tool khác giữ như mcp_truy_vet_v3.1b)'
+VERSION = 'mcp_truy_vet_v3.3-thu-nghiem (BẢN SAO THỬ NGHIỆM của v3.2, thêm do_phu, xep_hang_loi_v4, bao_cao_v4; các tool cũ không đổi) | gốc: mcp_truy_vet_v3.2 (Bước 35, 11/2026; lõi đồ thị v3.1b không đổi; thêm bao_cao_v3 và xep_hang_loi_v3 cho đầu ra truy_vet_v3; các tool khác giữ như mcp_truy_vet_v3.1b)'
 BO_CONG_CU = json.load(open(os.path.join(HERE, 'bo_cong_cu_co_dinh.json'), encoding='utf-8')) if os.path.exists(os.path.join(HERE, 'bo_cong_cu_co_dinh.json')) else {}
 ROOTS = [os.path.realpath(p) for p in os.environ.get('VSECOPS_ALLOWED_ROOTS', os.path.realpath(os.path.join(HERE, '..', '..', '..'))).split(os.pathsep) if p]
 TIMEOUT_MAC_DINH = 900  # giây/công cụ - Claude đề xuất, chưa đo
@@ -372,7 +375,7 @@ def truy_vet_v3(ket_qua_v1: str, repo_path: str, quet_tho_dir: str, route_map: s
     R = json.load(open(ra_file, encoding='utf-8'))
     _log('truy_vet_v3', ra=ra_file)
     return {'ket_qua_file': ra_file, 'phien_ban_loi': R['phien_ban'], 'so_canh': R['so_canh'], 'canh_theo_nhan': R['canh_theo_nhan'], 'so_cum': R['so_cum'], 'tier_theo_phat_hien': R['tier_theo_phat_hien'],
-            'muc_phoi_nhiem_tinh': R['muc_phoi_nhiem_tinh'], 'ham_hub': R['ham_hub'][:10], 'da_lam_sach': R['da_lam_sach'], 'canh_v1_bi_loai': R['so_canh_v1_loai'],
+            'muc_phoi_nhiem_tinh': R['muc_phoi_nhiem_tinh'], 'so_ham_hub': len(R['ham_hub']), 'ham_hub': R['ham_hub'], 'da_lam_sach': R['da_lam_sach'], 'canh_v1_bi_loai': R['so_canh_v1_loai'],
             'luu_y': 'Nhãn M1-M4 và da_lam_sach là heuristic tĩnh; không thay cho kết luận khai thác được.'}
 
 
@@ -400,6 +403,36 @@ def xep_hang_loi_v3(ket_qua_file: str, top: int = 30, theo_loai: bool = False) -
     return {'so_phat_hien': len(R['phat_hien']), 'so_nhom': len(L), 'so_nhom_chi_m4_xuong_cuoi': n_m4, 'nhom_theo_muc_nang': {s: sum(1 for g in L if g['sev'] == s) for s in XH.RANK},
             'top': [{'hang': g['hang'], 'hang_goc': g['hang_goc'], 'muc_nang': g['sev'], 'loi': XH.mo_ta_ngan(g), 'o_dau': str(g['vi_tri'])[:80], 'so_muc_gop': g['n'], 'cong_cu': g['cong_cu'], 'tier': g['tier'], 'xac_nhan_dong': g['xac_nhan_dong'], 'chi_m4': g['chi_m4'], 'o_dau_goc': str(g['vi_tri_goc'])[:80], 'thanh_phan_m': g['thanh_phan_m']} for g in L[:top]],
             'luu_y': 'Thứ tự do quy tắc, không do AI (công thức Bước 23) cộng quy tắc M4-xuống-cuối (đề xuất của Claude, Bước 35). Lỗi thư viện mức Critical, nếu có, thường đứng trên.'}
+
+
+@mcp.tool()
+def do_phu_quet(quet_tho_dir: str) -> dict:
+    """(v3.3 thử nghiệm) Độ phủ của một thư mục quét thô: nhóm dữ liệu (mã nguồn, thư viện, cấu hình, image, quét động) nào CÓ MẶT và dùng được, theo đúng mẫu tên tệp mà lõi truy vết đọc.
+    Tệp rỗng hoặc không đọc được thì không tính là có dữ liệu. Không đoán. chi_tinh=True nghĩa là chưa có dữ liệu quét động dùng được."""
+    r = DP.do_phu(_ok(quet_tho_dir)); _log('do_phu_quet', quet=quet_tho_dir); return r
+
+
+@mcp.tool()
+def xep_hang_loi_v4(ket_qua_file: str, top: int = 30, quet_tho_dir: str | None = None) -> dict:
+    """(v3.3 thử nghiệm) Xếp hạng HAI LÀN cho kết quả của truy_vet_v3 bằng quy tắc cố định (không AI). Làn 1: mã nguồn và quét động (mục = cụm), xếp theo: có truy vết mã<->quét động, có vị trí mã, mức phơi nhiễm, độ nghiêm trọng.
+    Làn 2: thư viện (gom theo gói) và cấu hình (gom theo công cụ+luật). Mọi phát hiện nằm đúng một mục. quet_tho_dir (tùy chọn): để biết lần quét là CHỈ TĨNH hay có quét động; không có thì suy từ các phát hiện.
+    Ở chế độ chỉ tĩnh không dùng khóa truy vết. Thứ tự là đề xuất của Claude, đo trên 3 ứng dụng thử, chưa là kết luận chung."""
+    R = json.load(open(_ok(ket_qua_file), encoding='utf-8'))
+    if not R.get('phat_hien') or 'muc_phoi_nhiem_tinh' not in R: return {'loi': 'tệp không phải đầu ra truy_vet_v3.'}
+    A = BC4.phan_tich(R, _ok(quet_tho_dir) if quet_tho_dir else None); F = {f['finding_id']: f for f in R['phat_hien']}; top = max(1, min(top, 100))
+
+    def hien(m): f = F[m['thanh_vien'][0]]; return {'id': m['id'], 'so_phat_hien': len(m['thanh_vien']), 'cong_cu': f['tool'], 'luat': f['raw_rule_id'], 'muc': f.get('sev'), 'o_dau': BC3.vi_tri(f)[:90]}
+    return {'che_do': 'chi_tinh' if A['chi_tinh'] else 'co_quet_dong', 'nguon_che_do': A['nguon_che_do'], 'so_phat_hien': A['so_phat_hien'], 'so_muc_lan1': len(A['muc_lan1']), 'so_muc_lan2': len(A['muc_lan2']), 'so_muc_co_truy_vet': A['so_muc_co_trace'],
+            'lan1_top': [dict(hien(m), co_truy_vet=m['co_trace'], co_vi_tri_ma=m['co_vi_tri_ma']) for m in A['muc_lan1'][:top]], 'lan2_top': [dict(hien(m)) for m in A['muc_lan2'][:top]],
+            'luu_y': 'Quy tắc cố định, không do AI.' + (' Chưa có quét động nên không xác nhận được lỗi nào khai thác được.' if A['chi_tinh'] else ' Có quét động: mục có co_truy_vet=true là mục mà phát hiện trong mã được nối với phát hiện quét động ở cùng chỗ và cùng họ lỗi; id mục là id của cụm, công cụ/luật/o_dau là của phát hiện đầu tiên trong mục.')}
+
+
+@mcp.tool()
+def bao_cao_v4(ket_qua_file: str, ra_html: str, quet_tho_dir: str | None = None, ten_ung_dung: str | None = None, cong_cu_de_xuat: list[str] | None = None, top: int = 40) -> dict:
+    """(v3.3 thử nghiệm) Báo cáo HTML MỘT TỆP cho kết quả của truy_vet_v3: độ phủ của lần quét, xếp hạng hai làn, truy vết mã<->quét động (chỉ khi có quét động), khoảng trống (chỉ khi chưa quét động).
+    quet_tho_dir: nên cho, để đối chiếu độ phủ thật. cong_cu_de_xuat: danh sách công cụ mà Nhánh 1 đề xuất (vd ["semgrep","zap","grype"]); báo cáo nêu công cụ nào được đề xuất mà không có dữ liệu. Không dùng AI."""
+    kq = _ok(ket_qua_file); out = _ok(ra_html, phai_ton_tai=False); q = _ok(quet_tho_dir) if quet_tho_dir else None
+    r = BC4.sinh(kq, out, q, ten_ung_dung, cong_cu_de_xuat, top); _log('bao_cao_v4', ra=ra_html); return r
 
 
 if __name__ == '__main__':
