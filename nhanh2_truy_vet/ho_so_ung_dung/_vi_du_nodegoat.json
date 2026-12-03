@@ -1,0 +1,61 @@
+{
+ "_ghi_chu": "VÍ DỤ diễn đạt luồng của nodegoat bằng khai báo; KHÔNG nạp (tên bắt đầu bằng \"_\"); kiểm bằng máy chủ giả, CHƯA kiểm với app thật.",
+ "ten": "nodegoat",
+ "net": "http://gr2-nodegoat-web:4000",
+ "host": "http://localhost:4000",
+ "mang": "gr2net_nodegoat",
+ "kieu": "cookie",
+ "zap": "web",
+ "container": "gr2-nodegoat",
+ "loai_tru_zap": ".*/logout.*",
+ "urls": [
+  "/allocations/1?threshold=1",
+  "/research?symbol=AAPL",
+  "/learn?url=http://example.com",
+  "/profile",
+  "/contributions",
+  "/memos",
+  "/benefits",
+  "/dashboard"
+ ],
+ "dang_nhap": {
+  "buoc": [
+   {
+    "path": "/signup",
+    "dang": "form",
+    "lay_token_html": {
+     "tu": "/signup",
+     "truong": "_csrf",
+     "co_the_rong": true
+    },
+    "truong": {
+     "userName": "{u}",
+     "firstName": "Vsecops",
+     "lastName": "{r}",
+     "password": "{mk}",
+     "verify": "{mk}",
+     "email": "{email}"
+    }
+   },
+   {
+    "path": "/login",
+    "dang": "form",
+    "lay_token_html": {
+     "tu": "/login",
+     "truong": "_csrf",
+     "co_the_rong": true
+    },
+    "truong": {
+     "userName": "{u}",
+     "password": "{mk}"
+    },
+    "bo_loi": true
+   }
+  ],
+  "kiem": {
+   "path": "/dashboard",
+   "ma": 200,
+   "khong_url_chua": "/login"
+  }
+ }
+}

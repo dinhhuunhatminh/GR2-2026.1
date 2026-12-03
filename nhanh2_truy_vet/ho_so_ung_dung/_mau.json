@@ -1,0 +1,49 @@
+{
+ "_ghi_chu": [
+  "Tệp tên bắt đầu bằng \"_\" KHÔNG được nạp. Sao chép thành <ten_ung_dung>.json để dùng (không cần khởi động lại MCP).",
+  "net: địa chỉ app nhìn từ mạng Docker; host: địa chỉ từ máy chủ MCP. Cả hai host phải nằm trong biến môi trường VSECOPS_ALLOWED_TARGETS (không khai báo được ở tệp này).",
+  "kieu: cookie (đăng nhập bằng phiên) hoặc bearer (token JSON). zap: web (ZAP full/baseline) hoặc api (cần OpenAPI).",
+  "urls: các URL GET có tham số để nuclei DAST (lấy từ giao diện/mã của app).",
+  "dang_nhap.buoc: danh sách bước, chạy theo thứ tự trên host. path phải bắt đầu bằng \"/\". dang: form (POST urlencoded) | json (POST JSON) | get. {r} {u} {mk} {email} được thay bằng giá trị ngẫu nhiên khi chạy.",
+  "lay_token_html: {tu, truong, co_the_rong}: GET trang `tu`, lấy user_token/_csrf điền vào trường `truong`. lay_token: tên trường JSON chứa token (kieu=bearer). bo_loi: true = lỗi bước này không dừng. ma_chap_nhan: danh sách mã HTTP chấp nhận.",
+  "kiem (bắt buộc với cookie): GET path, ma, khong_url_chua (URL cuối không được chứa chuỗi này), chua_chu (trang phải có chữ này). cookie_them: cookie cố định gắn thêm. tai_khoan_hien_thi: tên hiển thị cho tài khoản cố định.",
+  "Không đưa mật khẩu thật vào tệp; chỉ giá trị mặc định công khai của app thử (vd admin/password của DVWA)."
+ ],
+ "ten": "ten_ung_dung",
+ "net": "http://gr2-ten:PORT",
+ "host": "http://localhost:PORT",
+ "mang": "ten_mang_docker",
+ "kieu": "cookie",
+ "zap": "web",
+ "container": "ten_container",
+ "loai_tru_zap": ".*/logout.*",
+ "urls": [
+  "/trang?tham_so=1"
+ ],
+ "dang_nhap": {
+  "buoc": [
+   {
+    "path": "/register",
+    "dang": "form",
+    "truong": {
+     "username": "{u}",
+     "email": "{email}",
+     "password": "{mk}"
+    }
+   },
+   {
+    "path": "/login",
+    "dang": "form",
+    "truong": {
+     "username": "{u}",
+     "password": "{mk}"
+    }
+   }
+  ],
+  "kiem": {
+   "path": "/trang-sau-dang-nhap",
+   "ma": 200,
+   "khong_url_chua": "/login"
+  }
+ }
+}

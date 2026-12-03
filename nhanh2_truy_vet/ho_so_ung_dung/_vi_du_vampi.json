@@ -1,0 +1,49 @@
+{
+ "_ghi_chu": "VÍ DỤ diễn đạt luồng của vampi bằng khai báo; KHÔNG nạp (tên bắt đầu bằng \"_\"); kiểm bằng máy chủ giả, CHƯA kiểm với app thật.",
+ "ten": "vampi",
+ "net": "http://gr2-vampi:5000",
+ "host": "http://localhost:5002",
+ "mang": "gr2net_vampi",
+ "kieu": "bearer",
+ "zap": "api",
+ "container": "gr2-vampi",
+ "urls": [
+  "/books/v1/bookTitle1",
+  "/users/v1/name1",
+  "/users/v1/_debug",
+  "/users/v1",
+  "/books/v1",
+  "/me"
+ ],
+ "dang_nhap": {
+  "buoc": [
+   {
+    "path": "/createdb",
+    "dang": "get",
+    "bo_loi": true
+   },
+   {
+    "path": "/users/v1/register",
+    "dang": "json",
+    "truong": {
+     "username": "{u}",
+     "password": "{mk}",
+     "email": "{email}"
+    },
+    "ma_chap_nhan": [
+     200,
+     201
+    ]
+   },
+   {
+    "path": "/users/v1/login",
+    "dang": "json",
+    "truong": {
+     "username": "{u}",
+     "password": "{mk}"
+    },
+    "lay_token": "auth_token"
+   }
+  ]
+ }
+}

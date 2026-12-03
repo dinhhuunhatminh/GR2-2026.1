@@ -1,0 +1,36 @@
+{
+ "ten": "dvpwa",
+ "net": "http://gr2-dvpwa:8080",
+ "host": "http://localhost:9191",
+ "mang": "gr2net_dvpwa",
+ "kieu": "cookie",
+ "zap": "web",
+ "container": "gr2-dvpwa",
+ "loai_tru_zap": ".*/logout.*",
+ "urls": [
+  "/students/",
+  "/students/1",
+  "/students/1/evaluate/1",
+  "/courses/",
+  "/courses/1",
+  "/courses/1/review"
+ ],
+ "dang_nhap": {
+  "buoc": [
+   {
+    "path": "/",
+    "dang": "form",
+    "truong": {
+     "username": "superadmin",
+     "password": "superadmin"
+    }
+   }
+  ],
+  "tai_khoan_hien_thi": "superadmin (tài khoản trong fixtures của repo)",
+  "kiem": {
+   "path": "/",
+   "ma": 200,
+   "chua_chu": "Super"
+  }
+ }
+}

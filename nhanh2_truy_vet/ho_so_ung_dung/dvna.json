@@ -1,0 +1,53 @@
+{
+ "ten": "dvna",
+ "net": "http://gr2-dvna:9090",
+ "host": "http://localhost:9090",
+ "mang": "gr2net_dvna",
+ "kieu": "cookie",
+ "zap": "web",
+ "container": "gr2-dvna",
+ "loai_tru_zap": ".*/logout.*",
+ "urls": [
+  "/app/redirect?url=http://example.com",
+  "/app/modifyproduct?id=1",
+  "/app/products",
+  "/app/usersearch",
+  "/app/ping",
+  "/app/calc",
+  "/app/bulkproducts",
+  "/app/useredit",
+  "/app/admin",
+  "/app/admin/usersapi",
+  "/resetpw?login=user&token=x",
+  "/forgotpw",
+  "/learn"
+ ],
+ "dang_nhap": {
+  "buoc": [
+   {
+    "path": "/register",
+    "dang": "form",
+    "truong": {
+     "name": "Vsecops {r}",
+     "username": "{u}",
+     "email": "{email}",
+     "password": "{mk}",
+     "cpassword": "{mk}"
+    }
+   },
+   {
+    "path": "/login",
+    "dang": "form",
+    "truong": {
+     "username": "{u}",
+     "password": "{mk}"
+    }
+   }
+  ],
+  "kiem": {
+   "path": "/app/products",
+   "ma": 200,
+   "khong_url_chua": "/login"
+  }
+ }
+}

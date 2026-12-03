@@ -13,6 +13,7 @@ from hcl import MoHinhHCL             # noqa: E402  (bước 22, giữ để đ�
 from hcl_b28 import MoHinhHCLb28      # noqa: E402  (bước 28: HCL đúng bản chất – mặc định)
 import pha as PHA                     # noqa: E402
 import suy_dien as SD                 # noqa: E402
+import doc_repo as DR                 # noqa: E402  (v12: nạp repo, 17/11/2026)
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 _CASES_V7 = json.load(open(os.path.join(C.D, 'table_gop_v7.json'), encoding='utf-8'))
@@ -20,6 +21,7 @@ MH_HCL = MoHinhHCL(_CASES_V7)
 MH_BAYES = C.MoHinh(_CASES_V7)
 MH_HCL28 = MoHinhHCLb28()
 MH = MH_HCL28  # Mặc định: bảng bước 33b (v11, tệp bang_hcl_b33b.json); 'hcl_v8' và 'bayes' để đối chiếu
+ROOTS = [os.path.realpath(p) for p in os.environ.get('VSECOPS_ALLOWED_ROOTS', os.path.realpath(os.path.join(HERE, '..', '..'))).split(os.pathsep) if p]
 MO_HINH_MAP = {'hcl': MH_HCL28, 'hcl_v8': MH_HCL, 'bayes': MH_BAYES}
 CHKN = json.load(open(os.path.join(C.D, 'cau_hinh_khuyen_nghi.json'), encoding='utf-8'))
 NGUON_XS = 'xác suất bắt lỗi (bảng bước 33b, v11): p = (k + κ·μ)/(m + κ) theo ô (ngôn ngữ, công cụ, họ lỗi); k/m đo bằng quét TOÀN REPO 1.020 commit vá thật (994 ca, 2.145 cặp), nhãn y_ham = cảnh báo nằm trong hàm bị vá và khớp CWE; μ(L,t,h) ước lượng từ không gian Two-Stage Calibrated Joint HMLC 3 trục (CVSS/Severity + Phản hồi công cụ + CWE) có co cụm Bayes 2 tầng về tỷ lệ nền công cụ r0(t), κ = 10 (giảm Brier -0.00254, giảm Log-loss -0.01324, tăng AUC +0.0749 có ý nghĩa thống kê 95% so với A0); họ lỗi/ngôn ngữ lấy từ 8.155 ca lỗ hổng (table_gop_v7.json)'
@@ -219,7 +221,8 @@ def chon_cong_cu(ngan_sach_giay: Optional[float] = None, ngon_ngu: Optional[dict
                  bat_buoc: Optional[list] = None, cam: Optional[list] = None, moi_truong_chay: Optional[bool] = None,
                  so_goi: Optional[int] = None, tong_tep: Optional[int] = None, muc_nhieu: str = 'can_bang',
                  framework: Optional[list] = None, thu_vien: Optional[list] = None, chuc_nang_suy_ra: Optional[list] = None,
-                 loai_du_an: Optional[str] = None, mo_hinh_xac_suat: str = 'hcl') -> dict:
+                 loai_du_an: Optional[str] = None, mo_hinh_xac_suat: str = 'hcl',
+                 duong_dan_repo: Optional[str] = None, xu_ly_loi: Optional[dict] = None) -> dict:
     """Chọn bộ công cụ bảo mật (từ danh mục 18 công cụ trên 6 pha DevOps) cho dự án trong ngân sách thời gian, kèm dấu vết lý do chọn/loại từng công cụ và khoảng trống rủi ro.
 
     Trả 3 phương án: it_nhieu / can_bang (mặc định) / bao_phu_toi_da; muc_nhieu chọn phương án trình bày chi tiết.
@@ -228,11 +231,34 @@ def chon_cong_cu(ngan_sach_giay: Optional[float] = None, ngon_ngu: Optional[dict
     framework, thu_vien = tên framework/thư viện/công nghệ/dịch vụ khách nhắc, chép nguyên văn (server tự suy ngôn ngữ, chức năng theo bảng quy tắc);
     trường khách không nói thì để trống (KHÔNG đoán lockfile, Dockerfile, docker_compose, moi_truong_chay, ngân sách). Server gắn nhãn nguồn cho từng trường và báo điểm nhạy.
 
+    duong_dan_repo: đường dẫn thư mục repo trên máy (trong vùng cho phép) HOẶC link https://github.com/<chủ>/<repo> (repo công khai, tải nông). Server tự đọc lockfile, Dockerfile, docker-compose, workflow GitHub Actions, ngôn ngữ/KB, số gói, tổng số tệp và kiểm tra tối thiểu. Tệp lỗi (vd Dockerfile rỗng) => trả trạng thái can_xac_nhan, chưa chọn công cụ: HỎI NGƯỜI DÙNG chọn từng tệp rồi gọi lại với xu_ly_loi={tên tệp: 'sua_roi_nap_lai' | 'bo_tep_va_tiep_tuc' | 'toi_xac_nhan_tep_dung'}. Không tự chọn thay người dùng.
+
     Ví dụ: ngon_ngu={"php": 300}, chuc_nang=["dang_nhap","upload"], tep={"lockfile":["composer.lock"],"dockerfile":1,"docker_compose":1}, ngan_sach_giay=120
     """
     _ghi_log({'ngan_sach_giay': ngan_sach_giay, 'ngon_ngu': ngon_ngu, 'chuc_nang': chuc_nang, 'chuc_nang_suy_ra': chuc_nang_suy_ra, 'framework': framework,
               'thu_vien': thu_vien, 'tep': tep, 'bat_buoc': bat_buoc, 'cam': cam, 'moi_truong_chay': moi_truong_chay, 'so_goi': so_goi,
               'tong_tep': tong_tep, 'muc_nhieu': muc_nhieu, 'loai_du_an': loai_du_an, 'mo_hinh_xac_suat': mo_hinh_xac_suat})
+    nap = None
+    if duong_dan_repo:
+        if xu_ly_loi is not None and not isinstance(xu_ly_loi, dict): return {'loi': ['xu_ly_loi phải là dict {tên tệp: lựa chọn}']}
+        try:
+            if DR.la_link_github(duong_dan_repo): _ghi_log({'tai_github': duong_dan_repo})
+            if DR.la_link_github(duong_dan_repo):
+                rp = os.path.realpath(DR.tai_github(duong_dan_repo, os.environ.get('VSECOPS_THU_MUC_TAI', os.path.join(HERE, '_repo_tai_ve'))))
+            else:
+                rp = os.path.realpath(duong_dan_repo)
+            if not (rp.startswith(os.path.realpath(os.environ.get('VSECOPS_THU_MUC_TAI', os.path.join(HERE, '_repo_tai_ve'))) + os.sep) or any(rp == r or rp.startswith(r + os.sep) for r in ROOTS)):
+                return {'loi': [f'Đường dẫn ngoài vùng cho phép: {duong_dan_repo}. Vùng cho phép: {ROOTS} (đặt VSECOPS_ALLOWED_ROOTS để thêm).']}
+            nap = DR.doc_repo(rp, xu_ly_loi)
+        except Exception as e:
+            return {'loi': [f'không nạp được repo: {type(e).__name__}: {e}']}
+        _ghi_log({'nap_repo': duong_dan_repo, 'trang_thai': nap['trang_thai'], 'xu_ly_loi': xu_ly_loi,
+                  'tep_loi': [t['id'] for t in nap.get('tep_loi', [])], 'so_tep_bo': len(nap.get('tep_da_bo', []))})
+        if nap['trang_thai'] != 'san_sang': return nap
+        ngon_ngu = ngon_ngu if ngon_ngu is not None else (nap['ngon_ngu'] or None)
+        tep = {**nap['tep'], **(tep or {})}
+        if so_goi is None: so_goi = nap['so_goi']
+        if tong_tep is None: tong_tep = nap['tong_tep']
     sai_kieu = []   # kiểm kiểu trước khi suy diễn (luồng F7; sửa sau kiểm độc lập bước 28)
     if ngon_ngu is not None and not isinstance(ngon_ngu, dict): sai_kieu.append(f'ngon_ngu phải là dict ngôn ngữ → KB, ví dụ {{"python": 300}} (nhận: {type(ngon_ngu).__name__})')
     for ten, v in (('chuc_nang', chuc_nang), ('chuc_nang_suy_ra', chuc_nang_suy_ra), ('bat_buoc', bat_buoc), ('cam', cam), ('framework', framework), ('thu_vien', thu_vien)):
@@ -266,13 +292,15 @@ def chon_cong_cu(ngan_sach_giay: Optional[float] = None, ngon_ngu: Optional[dict
         dn = [] if r['khong_kha_thi'] else SD.diem_nhay(du_an, nhan, lambda d: C.chon(json.loads(json.dumps(d)), mh_use, lam=C.MUC_NHIEU[muc_nhieu])['chon'])
         hoi = SD.cau_hoi_tu_diem_nhay(dn, hoi)
         pa = {ten: (None if x['khong_kha_thi'] else {'chon': x['chon'], 'lam': C.MUC_NHIEU[ten], 'V': x['trace']['tong']['V'], 'D_bi_mat_cau_hinh': x['trace']['tong']['D_bi_mat_cau_hinh'], 'canh_bao_sai_du_kien': x['trace']['tong']['canh_bao_sai_du_kien'], 'thoi_gian_du_doan_s': x['trace']['tong']['thoi_gian_du_doan_s']}) for ten, x in rs.items()}
-        return {'chon': r['chon'], 'kha_thi': not r['khong_kha_thi'], 'muc_nhieu': muc_nhieu, 'mo_hinh_xac_suat': mo_hinh_xac_suat, 'phuong_an': pa, 'nguon_xac_suat': t['nguon']['xac_suat'], 'tom_tat': rong + _tom_tat(r, du_an, rs, muc_nhieu, nhan, dn, hoi, gc) + _dong_bo_sung(ot, cn_thieu), 'nhan_dau_vao': nhan, 'diem_nhay': dn, 'can_hoi_lai': hoi, 'ghi_chu_suy_dien': gc,
+        kq = {'chon': r['chon'], 'kha_thi': not r['khong_kha_thi'], 'muc_nhieu': muc_nhieu, 'mo_hinh_xac_suat': mo_hinh_xac_suat, 'phuong_an': pa, 'nguon_xac_suat': t['nguon']['xac_suat'], 'tom_tat': rong + _tom_tat(r, du_an, rs, muc_nhieu, nhan, dn, hoi, gc) + _dong_bo_sung(ot, cn_thieu), 'nhan_dau_vao': nhan, 'diem_nhay': dn, 'can_hoi_lai': hoi, 'ghi_chu_suy_dien': gc,
                 'canh_bao_dau_vao': cb, 'canh_bao': t['canh_bao'], 'khoang_trong': t.get('khoang_trong', []),
                 'chuc_nang_hay_gap_loi': PHA.chuc_nang_hay_gap_loi(chuc_nang, BANG, t.get('khoang_trong', [])),
                 'theo_pha_devops': (PHA.theo_pha(r['chon'], t, C.CAT, DO4, tuple(du_an['ngon_ngu'])) if not r['khong_kha_thi'] else None),
                 'dau_vet': t, 'thoi_gian_tinh_ms': ms,
-                'cau_hinh_khuyen_nghi': {c: CHKN[c] for c in r['chon'] if c in CHKN}, 'luu_y_do_phu': DO_PHU_THAT, 'phien_ban_bo_chon': 11, 'bang_xac_suat': 'hcl_b33b (1.020 commit, 2.145 cặp y_ham, Two-Stage Calibrated Joint HMLC 3 trục κ=10)',
+                'cau_hinh_khuyen_nghi': {c: CHKN[c] for c in r['chon'] if c in CHKN}, 'luu_y_do_phu': DO_PHU_THAT, 'phien_ban_bo_chon': 12, 'bang_xac_suat': 'hcl_b33b (1.020 commit, 2.145 cặp y_ham, Two-Stage Calibrated Joint HMLC 3 trục κ=10)',
                 'o_it_mau': ot, 'chuc_nang_chua_co_du_lieu': cn_thieu}
+        if nap: kq['nap_repo'] = {k: nap[k] for k in ('goc', 'tep', 'ngon_ngu', 'so_goi', 'tong_tep', 'tep_phat_hien', 'tep_da_bo', 'tac_dong_khi_bo', 'nhan_nguon', 'thu_muc_bo_qua', 'ghi_chu', 'lua_chon_da_ap')}
+        return kq
     except Exception as e:
         return {'loi': [f'lỗi nội bộ: {type(e).__name__}: {e}'], 'goi_y': 'Báo lại đầu vào này để sửa.'}
 

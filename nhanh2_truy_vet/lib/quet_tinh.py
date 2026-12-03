@@ -8,12 +8,17 @@ stderr và kiểm tệp JSON hợp lệ để lần chạy đầu cho biết nga
 import json, os, re, shutil, subprocess, time
 
 IMG = {'gitleaks': 'ghcr.io/gitleaks/gitleaks:v8.30.1', 'osv': 'ghcr.io/google/osv-scanner:v2.7.0', 'grype': 'anchore/grype:v0.120.0',
-       'kics': 'checkmarx/kics:v2.1.20', 'dockle': 'goodwithtech/dockle:v0.4.15', 'semgrep': 'semgrep/semgrep:latest', 'bandit': 'python:3.11-slim'}
+       'kics': 'checkmarx/kics:v2.1.20', 'dockle': 'goodwithtech/dockle:v0.4.15', 'semgrep': 'semgrep/semgrep:latest', 'bandit': 'python:3.11-slim', 'codeql': 'node:20-bookworm'}
+# CodeQL (02/12/2026, CHƯA kiểm chạy thật trong Docker): gói công cụ đã đóng gói (có sẵn bộ truy vấn) tải một lần vào volume Docker `gr2_codeql`.
+CODEQL_BUNDLE_URL = 'https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.20.0/codeql-bundle-linux64.tar.gz'
+CODEQL_VOLUME = 'gr2_codeql'
+CODEQL_NGON_NGU = {'javascript': ('javascript-typescript', 'javascript', 'codeql/javascript-queries'), 'typescript': ('javascript-typescript', 'javascript', 'codeql/javascript-queries'), 'python': ('python', 'python', 'codeql/python-queries')}
+CODEQL_LOC = 'exclude:**/vendor\nexclude:**/node_modules\nexclude:**/test\nexclude:**/tests\nexclude:**/docs\nexclude:**/examples'
 SEMGREP_RULES_REPO = 'https://github.com/semgrep/semgrep-rules.git'
 SEMGREP_RULES_COMMIT = '9bbf021d'
-CONG_CU_HO_TRO = ['semgrep', 'bandit', 'gitleaks', 'osv-scanner', 'grype', 'kics', 'dockle']
+CONG_CU_HO_TRO = ['semgrep', 'bandit', 'gitleaks', 'osv-scanner', 'grype', 'kics', 'dockle', 'codeql']
 CHUA_HO_TRO = {'njsscan': 'chưa đóng gói ở giai đoạn 1 (crAPI: 0 phát hiện)', 'eslint_security': 'cần cấu hình eslint riêng', 'eslint_mo_rong': 'cần cấu hình eslint riêng',
-               'codeql': 'cần build, chưa chạy ở bước 23', 'zap': 'quét động - giai đoạn 2', 'nuclei': 'quét động - giai đoạn 2', 'docker_bench': 'quét động - giai đoạn 2'}
+               'zap': 'quét động - giai đoạn 2', 'nuclei': 'quét động - giai đoạn 2', 'docker_bench': 'quét động - giai đoạn 2'}
 LANG_EXT = {'.php': 'php', '.java': 'java', '.go': 'go', '.py': 'python', '.js': 'javascript', '.jsx': 'javascript', '.ts': 'typescript', '.tsx': 'typescript'}
 SKIP = {'.git', 'node_modules', 'vendor'}
 DNS_LOI = re.compile(r'no such host|temporary failure in name resolution|i/o timeout|TLS handshake timeout', re.I)
@@ -88,6 +93,21 @@ def ke_hoach(repo, out, cong_cu=None, images=None, rules_dir=None, kics_paths=No
                 [f'semgrep_{lg}.json'], ok=(0, 1))
     if 'bandit' in cc:
         add('bandit', 'bandit', 'Python; bỏ B101 và thư mục test', D + ['-v', src, '-v', o, IMG['bandit'], 'sh', '-c', 'pip install -q bandit >/dev/null 2>&1 && bandit -r /src -s B101 -x /src/tests,/src/test,/src/docs,/src/examples -f json -o /out/bandit.json'], ['bandit.json'], ok=(0, 1))
+    if 'codeql' in cc:
+        add('codeql_tai', 'codeql', f'tải CodeQL bundle 2.20.0 vào volume {CODEQL_VOLUME} (chỉ lần đầu; ~1,1 GB, giải nén ~2,5 GB)',
+            D + ['-v', f'{CODEQL_VOLUME}:/cq', IMG['codeql'], 'sh', '-c', f'[ -x /cq/codeql/codeql ] || (curl -fL --retry 3 -o /cq/bundle.tar.gz {CODEQL_BUNDLE_URL} && tar -xzf /cq/bundle.tar.gz -C /cq && rm -f /cq/bundle.tar.gz)'], [])
+        done_cq = set()
+        for lg in phat_hien_ngon_ngu(repo):
+            if lg not in CODEQL_NGON_NGU:
+                if lg in ('php', 'java', 'go'): ghi_chu.append(f'codeql: bỏ qua {lg} (danh mục chỉ JS/TS, Python; Go cần build; PHP không hỗ trợ)')
+                continue
+            cl, ten, pack = CODEQL_NGON_NGU[lg]
+            if cl in done_cq: continue
+            done_cq.add(cl)
+            add(f'codeql_{ten}', 'codeql', f'CodeQL {cl}, build-mode none, bộ security-extended (loại vendor/node_modules/test/docs/examples bằng LGTM_INDEX_FILTERS)',
+                D + ['-e', 'LGTM_INDEX_FILTERS=' + CODEQL_LOC, '-v', src, '-v', o, '-v', f'{CODEQL_VOLUME}:/cq', IMG['codeql'], 'sh', '-c',
+                     f'mkdir -p /tmp/src && (cd /src && tar -cf - --exclude=.git --exclude=node_modules --exclude=vendor .) | tar -xf - -C /tmp/src && ( /cq/codeql/codeql database create /tmp/db --language={cl} --source-root=/tmp/src --overwrite && /cq/codeql/codeql database analyze /tmp/db {pack}:codeql-suites/{ten}-security-extended.qls --format=sarif-latest --output=/out/codeql_{ten}.sarif --threads=0 ) > /out/codeql_{ten}.log 2>&1; rc=$?; tail -n 40 /out/codeql_{ten}.log; exit $rc'],
+                [f'codeql_{ten}.sarif'])
     for im in (images or []):
         n = ten_tep(im)
         if 'grype' in cc: add(f'pull_{n}', 'grype', f'kéo image {im} (image dựng cục bộ không có trên registry nên mã 1 được chấp nhận; bước quét image sau sẽ báo lỗi nếu image thiếu)', ['docker', 'pull', im], [], ok=(0, 1))

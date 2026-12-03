@@ -1,0 +1,67 @@
+{
+ "_ghi_chu": "VÍ DỤ diễn đạt luồng của dvwa bằng khai báo; KHÔNG nạp (tên bắt đầu bằng \"_\"); kiểm bằng máy chủ giả, CHƯA kiểm với app thật.",
+ "ten": "dvwa",
+ "net": "http://gr2-dvwa",
+ "host": "http://localhost:4280",
+ "mang": "gr2net_dvwa",
+ "kieu": "cookie",
+ "zap": "web",
+ "container": "gr2-dvwa",
+ "loai_tru_zap": ".*(logout|setup|security|phpinfo)\\.php.*",
+ "urls": [
+  "/vulnerabilities/sqli/?id=1&Submit=Submit",
+  "/vulnerabilities/sqli_blind/?id=1&Submit=Submit",
+  "/vulnerabilities/xss_r/?name=test",
+  "/vulnerabilities/xss_d/?default=English",
+  "/vulnerabilities/fi/?page=include.php",
+  "/vulnerabilities/brute/?username=admin&password=password&Login=Login",
+  "/vulnerabilities/csrf/?password_new=test&password_conf=test&Change=Change",
+  "/vulnerabilities/open_redirect/source/low.php?redirect=info.php",
+  "/vulnerabilities/weak_id/",
+  "/vulnerabilities/authbypass/",
+  "/vulnerabilities/bac/",
+  "/vulnerabilities/csp/",
+  "/vulnerabilities/javascript/",
+  "/vulnerabilities/cryptography/",
+  "/vulnerabilities/exec/",
+  "/vulnerabilities/upload/",
+  "/vulnerabilities/captcha/"
+ ],
+ "dang_nhap": {
+  "buoc": [
+   {
+    "path": "/setup.php",
+    "dang": "form",
+    "lay_token_html": {
+     "tu": "/setup.php",
+     "truong": "user_token"
+    },
+    "truong": {
+     "create_db": "Create / Reset Database"
+    },
+    "bo_loi": true
+   },
+   {
+    "path": "/login.php",
+    "dang": "form",
+    "lay_token_html": {
+     "tu": "/login.php",
+     "truong": "user_token"
+    },
+    "truong": {
+     "username": "admin",
+     "password": "password",
+     "Login": "Login"
+    }
+   }
+  ],
+  "cookie_them": "security=low",
+  "tai_khoan_hien_thi": "admin (tài khoản mặc định của DVWA)",
+  "kiem": {
+   "path": "/vulnerabilities/sqli/",
+   "ma": 200,
+   "khong_url_chua": "login.php",
+   "chua_chu": "SQL Injection"
+  }
+ }
+}

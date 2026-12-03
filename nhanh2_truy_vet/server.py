@@ -3,7 +3,7 @@
 Lớp vỏ mỏng: logic truy vết là truy_vet_core.py (bản sao nguyên văn của b23_3_truy_vet.py đã chấm ở bước 23, kiểm bằng sha256).
 v1.6 (29/10/2026): thêm lõi truy vết v2 (đồ thị tài sản, lib/truy_vet_v2.py) chạy SONG SONG với lõi v1 trên cùng tập phát hiện; lõi v1 nay đọc thêm CodeQL SARIF (v1.4c, luật nối không đổi).
 Chạy: python server.py  (MCP qua stdio). An toàn: chỉ đọc/ghi trong VSECOPS_ALLOWED_ROOTS; chạy quét thật cần xac_nhan=True."""
-import hashlib, json, os, subprocess, sys, tempfile, threading, time, uuid
+import shutil, hashlib, json, os, subprocess, sys, tempfile, threading, time, uuid
 HERE = os.path.dirname(os.path.abspath(__file__)); LIB = os.path.join(HERE, 'lib')
 sys.path.insert(0, LIB)
 import quet_tinh as QT      # noqa: E402
@@ -120,8 +120,9 @@ def chay_ung_dung(compose_file: str, hanh_dong: str = 'trang_thai', xac_nhan: bo
 
 @mcp.tool()
 def chay_quet_dong(ra_dir: str, openapi_spec: str | None = None, ung_dung: str = 'crapi', muc_tieu_mang: str = 'http://crapi-web', muc_tieu_host: str = 'http://localhost:8888', mang_docker: str = 'docker_default',
-                   cong_cu: list[str] | None = None, xac_nhan: bool = False, timeout_moi_cong_cu_giay: int = TIMEOUT_MAC_DINH, bat_zap: bool = False, zap_timeout_giay: int = QD.ZAP_GIAY_MAC_DINH) -> dict:
+                   cong_cu: list[str] | None = None, xac_nhan: bool = False, timeout_moi_cong_cu_giay: int = TIMEOUT_MAC_DINH, bat_zap: bool = False, zap_timeout_giay: int = QD.ZAP_GIAY_MAC_DINH, zap_ajax: bool = False) -> dict:
     """(v1.4: ZAP chủ động MẶC ĐỊNH TẮT; bat_zap=True mới chạy, có giới hạn zap_timeout_giay, quá giờ thì xóa container.) Quét ĐỘNG có đăng nhập (nuclei, ZAP, docker_bench) vào ứng dụng ĐANG CHẠY. Mục tiêu phải nằm trong VSECOPS_ALLOWED_TARGETS (mặc định crapi-web, localhost).
+    zap_ajax=True (v1.7): thêm spider AJAX (-j) cho ZAP web, để duyệt được liên kết do JavaScript dựng ra; mặc định tắt (hành vi cũ).
     muc_tieu_mang: địa chỉ ứng dụng nhìn từ trong mạng Docker; muc_tieu_host: địa chỉ nhìn từ máy chủ MCP (để đăng ký/đăng nhập lấy token).
     Mặc định chỉ lập kế hoạch; xac_nhan=True mới chạy nền. Token đăng nhập chỉ ở bộ nhớ, bị xóa khỏi kết quả."""
     out = _ok(ra_dir, phai_ton_tai=False)
@@ -135,12 +136,12 @@ def chay_quet_dong(ra_dir: str, openapi_spec: str | None = None, ung_dung: str =
     if (not hs or (hs['zap'] == 'api' and zap_bat)) and not openapi_spec: return {'loi': 'thiếu openapi_spec (crAPI luôn cần; VAmPI chỉ cần khi bật ZAP) - đặc tả OpenAPI dạng JSON'}
     spec = _ok(openapi_spec) if openapi_spec else None
     net = QD.kiem_tra_muc_tieu(muc_tieu_mang); host = QD.kiem_tra_muc_tieu(muc_tieu_host)
-    steps = QD.ke_hoach_dong(out, spec, net, mang_docker, cong_cu, ung_dung, bat_zap=bat_zap, zap_giay=zap_timeout_giay)
+    steps = QD.ke_hoach_dong(out, spec, net, mang_docker, cong_cu, ung_dung, bat_zap=bat_zap, zap_giay=zap_timeout_giay, zap_ajax=zap_ajax)
     if not steps: return {'loi': 'không có công cụ động hợp lệ', 'ho_tro': QD.CONG_CU_DONG}
     if not xac_nhan:
         _log('chay_quet_dong', che_do='ke_hoach')
         return {'che_do': 'ke_hoach (chưa chạy gì)', 'truoc_khi_quet': [f'kiểm ứng dụng sống tại {host}', 'đăng ký + đăng nhập tài khoản thử, lấy token (token không hiển thị, không ghi log)', 'ghi danh sách URL và bản đặc tả cho ZAP vào _dong/'],
-                'buoc': [{'id': s['id'], 'mo_ta': s['mo_ta'], 'lenh': ' '.join(s['lenh'])} for s in steps], 'sau_khi_quet': 'xóa token khỏi mọi tệp kết quả', 'zap': ('BẬT, giới hạn %d giây' % zap_timeout_giay) if zap_bat else 'TẮT (mặc định từ v1.4); muốn bật: bat_zap=True',
+                'buoc': [{'id': s['id'], 'mo_ta': s['mo_ta'], 'lenh': ' '.join(s['lenh'])} for s in steps], 'sau_khi_quet': 'xóa token khỏi mọi tệp kết quả', 'zap': (('BẬT, giới hạn %d giây' % zap_timeout_giay) + (', spider AJAX BẬT' if zap_ajax else '')) if zap_bat else 'TẮT (mặc định từ v1.4); muốn bật: bat_zap=True',
                 'muon_chay_that': 'hỏi người dùng đồng ý (và chắc chắn ứng dụng thử đang chạy), rồi gọi lại với xac_nhan=True'}
     os.makedirs(os.path.join(out, '_dong'), exist_ok=True)
     jid = uuid.uuid4().hex[:8]; J = {'id': jid, 'trang_thai': 'dang_chay', 'bat_dau': time.time(), 'tong': len(steps) + 2, 'xong': 0, 'ket_qua': [], 'ghi_chu': []}; JOBS[jid] = J
@@ -272,16 +273,31 @@ def truy_vet(quet_tho_dir: str, ra_file: str, route_map: str | None = None, rang
     return {'job_id': jid, 'ra_file': out, 'ra_file_v2': out2 if loi != 'v1' else None, 'loi': loi, 'ghi_chu': 'đang chạy nền; hỏi trang_thai_job(job_id) sau vài chục giây'}
 
 
+def _mo_rong(repo, out, J):
+    """v1.7: chạy lib/tu_gan_route.py (Hub theo route = 3) trên route map vừa sinh. Trả True nếu ổn; lỗi thì ghi vào J['ket_qua'] và trả False."""
+    goc = out + '.goc.json'; bc = out + '.bao_cao_mo_rong.json'
+    try:
+        shutil.copyfile(out, goc)
+        p = subprocess.run([sys.executable, '-I', os.path.join(LIB, 'tu_gan_route.py'), repo, goc, out, bc, '3'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900, stdin=subprocess.DEVNULL)
+        if p.returncode != 0 or not os.path.exists(out): J['ket_qua'] = {'loi': 'mở rộng theo call-graph lỗi', 'chi_tiet_stderr': p.stderr[-600:]}; return False
+        J['mo_rong'] = {'goc': goc, 'bao_cao': bc, 'stdout_dau': p.stdout[:300]}; return True
+    except Exception as e:
+        J['ket_qua'] = {'loi': 'ngoại lệ khi mở rộng: ' + str(e)[:300]}; return False
+
+
 @mcp.tool()
-def tao_route_map(repo_path: str, ra_file: str, khung: str = 'express', tep_vao: str | None = None, ten_dich_vu: str | None = None) -> dict:
+def tao_route_map(repo_path: str, ra_file: str, khung: str = 'express', tep_vao: str | None = None, ten_dich_vu: str | None = None, mo_rong_goi_ham: bool = False) -> dict:
     """(v1.6) Tự trích route map (endpoint -> hàm xử lý: tệp, dòng) từ mã nguồn, cho truy_vet (L1 của v1 và V1 của v2).
-    khung: 'express' (Node/Express, tự tìm server.ts/app.js...; tep_vao để chỉ định) hoặc 'crapi' (repo nhiều dịch vụ services/*: Spring, Django, Go net/http/mux, Flask).
+    khung: 'auto' (MỚI: tự nhận Express, Flask/FastAPI, Django, OpenAPI, PHP, Spring, Go từ mã nguồn, không cần tree-sitter), 'express' (Node/Express, tự tìm server.ts/app.js...; tep_vao để chỉ định) hoặc 'crapi' (repo nhiều dịch vụ services/*: Spring, Django, Go net/http/mux, Flask).
+    mo_rong_goi_ham=True (v1.7): sau khi trích route, mở rộng xuống các hàm được gọi (call-graph theo TÊN, tối đa 3 bước, loại hàm Hub tới từ >3 route; cần tree-sitter-language-pack, chỉ JS/Python/PHP); ghi bản gốc ở '<ra_file>.goc.json'. Đo trước đây (phiếu 3.1): tăng độ phủ vị trí lỗi ở tầng route nhưng KHÔNG tăng cạnh L1.
     Khung khác chưa hỗ trợ: báo người dùng, KHÔNG tự viết route map bằng tay rồi coi như kết quả công cụ."""
     repo = _ok(repo_path); out = _ok(ra_file, phai_ton_tai=False)
-    if not _co_tree_sitter(): return {'loi': 'cần tree-sitter-language-pack: "%s" -m pip install tree-sitter-language-pack, rồi khởi động lại Claude Desktop' % sys.executable}
-    if khung == 'express': cmd = [os.path.join(LIB, 'route_express.py'), repo, out, tep_vao or ''] + ([ten_dich_vu] if ten_dich_vu else [])
+    if mo_rong_goi_ham and not _co_tree_sitter(): return {'loi': 'mo_rong_goi_ham cần tree-sitter-language-pack: "%s" -m pip install tree-sitter-language-pack, rồi khởi động lại Claude Desktop' % sys.executable}
+    if khung != 'auto' and not _co_tree_sitter(): return {'loi': 'cần tree-sitter-language-pack: "%s" -m pip install tree-sitter-language-pack, rồi khởi động lại Claude Desktop' % sys.executable}
+    if khung == 'auto': cmd = [os.path.join(LIB, 'route_auto.py'), repo, out, ten_dich_vu or os.path.basename(os.path.realpath(repo)).lower()]
+    elif khung == 'express': cmd = [os.path.join(LIB, 'route_express.py'), repo, out, tep_vao or ''] + ([ten_dich_vu] if ten_dich_vu else [])
     elif khung == 'crapi': cmd = [os.path.join(LIB, 'route_crapi.py'), repo, out]
-    else: return {'loi': f'khung "{khung}" chưa hỗ trợ', 'ho_tro': ['express', 'crapi']}
+    else: return {'loi': f'khung "{khung}" chưa hỗ trợ', 'ho_tro': ['auto', 'express', 'crapi']}
     jid = uuid.uuid4().hex[:8]; J = {'id': jid, 'loai': 'route_map', 'trang_thai': 'dang_chay', 'bat_dau': time.time()}; JOBS[jid] = J
 
     os.makedirs(os.path.dirname(out), exist_ok=True)   # v1.6b: tự tạo thư mục ra
@@ -290,9 +306,11 @@ def tao_route_map(repo_path: str, ra_file: str, khung: str = 'express', tep_vao:
             if os.path.exists(out): os.replace(out, out + '.cu')
             p = subprocess.run([sys.executable, '-I'] + cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900, stdin=subprocess.DEVNULL)
             if p.returncode != 0 or not os.path.exists(out): J['ket_qua'] = {'loi': 'trích route lỗi', 'chi_tiet_stderr': p.stderr[-600:]}
+            elif mo_rong_goi_ham and not _mo_rong(repo, out, J):
+                pass
             else:
                 rm = json.load(open(out, encoding='utf-8')); _log('tao_route_map', repo=repo, khung=khung, so=len(rm))
-                J['ket_qua'] = {'ra_file': out, 'so_route': len(rm), 'vi_du': rm[:5], 'stdout_cuoi': p.stdout[-300:],
+                J['ket_qua'] = {'ra_file': out, 'so_route': len(rm), 'mo_rong_goi_ham': J.get('mo_rong'), 'vi_du': rm[:5], 'stdout_cuoi': p.stdout[-300:],
                                 'luu_y': 'Kiểm vài route trong vi_du với mã nguồn trước khi dùng. Đã biết: mẫu regex có lookahead (?!...) có thể bị mất.' if khung == 'express' else ''}
         except Exception as e: J['ket_qua'] = {'loi': 'ngoại lệ: ' + str(e)[:300]}
         J['giay'] = round(time.time() - J['bat_dau'], 1); J['trang_thai'] = 'xong'
@@ -433,6 +451,47 @@ def bao_cao_v4(ket_qua_file: str, ra_html: str, quet_tho_dir: str | None = None,
     quet_tho_dir: nên cho, để đối chiếu độ phủ thật. cong_cu_de_xuat: danh sách công cụ mà Nhánh 1 đề xuất (vd ["semgrep","zap","grype"]); báo cáo nêu công cụ nào được đề xuất mà không có dữ liệu. Không dùng AI."""
     kq = _ok(ket_qua_file); out = _ok(ra_html, phai_ton_tai=False); q = _ok(quet_tho_dir) if quet_tho_dir else None
     r = BC4.sinh(kq, out, q, ten_ung_dung, cong_cu_de_xuat, top); _log('bao_cao_v4', ra=ra_html); return r
+
+
+@mcp.tool()
+def chay_component(ung_dung: str, ra_file: str, muc_tieu_host: str | None = None, cookie: str | None = None, xac_nhan: bool = False) -> dict:
+    """(v3.3 thử nghiệm) Chạy BỘ COMPONENT xác nhận lỗi động cho một ứng dụng thử (dvwa/nodegoat/vampi), rồi ghi kết quả ra tệp nuclei*.jsonl để truy_vet nối (lõi KHÔNG đổi).
+    Mỗi component bọc một phép dò (time-based SQLi/cmd/eval, phản xạ XSS, tiêu đề CORS, LFI /etc/passwd, NoSQL $where, lộ _debug, mass-assignment, BFLA đổi mật khẩu, user-enum, rate-limit). Bộ định tuyến theo HỌ lỗi, quy tắc cố định, KHÔNG AI. Payload mức DÒ, không khai thác.
+    ung_dung: dvwa|nodegoat|vampi. muc_tieu_host: địa chỉ ứng dụng (mặc định localhost theo app). cookie: DVWA cần PHPSESSID của phiên đã đăng nhập (đăng nhập tự động vướng token CSRF); nodegoat/vampi tự xử. ra_file: tệp nuclei*.jsonl sẽ ghi.
+    Mặc định chỉ lập kế hoạch; xac_nhan=True mới chạy thật. Chỉ nhắm mục tiêu trong VSECOPS_ALLOWED_TARGETS."""
+    import component as CP
+    base = muc_tieu_host or CP.HOST.get(ung_dung)
+    allowed = [x.strip() for x in os.environ.get('VSECOPS_ALLOWED_TARGETS', 'http://localhost:8888,http://crapi-web').split(',') if x.strip()]
+    if not any(base and base.startswith(a.rsplit(':', 1)[0]) for a in allowed) and 'localhost' not in (base or '') and '127.0.0.1' not in (base or ''):
+        return {'loi': f'mục tiêu {base} không trong VSECOPS_ALLOWED_TARGETS'}
+    la = CP.LA_MAC_DINH.get(ung_dung)
+    if not la: return {'loi': f'ứng dụng không hỗ trợ: {ung_dung} (dvwa|nodegoat|vampi)'}
+    if not xac_nhan:
+        return {'che_do': 'ke_hoach (chưa chạy gì)', 'ung_dung': ung_dung, 'muc_tieu': base, 'so_la': len(la),
+                'la': [{'route': x['route'], 'ho': x['ho']} for x in la],
+                'can': ('cookie PHPSESSID (phiên đăng nhập)' if ung_dung == 'dvwa' else 'không, tự đăng nhập'),
+                'muon_chay_that': 'gọi lại với xac_nhan=True (và app đang chạy)'}
+    out = _ok(ra_file, phai_ton_tai=False)
+    try:
+        r = CP.chay_app(ung_dung, base, cookie, out)
+    except Exception as e:
+        return {'loi': str(e)}
+    _log('chay_component', ung_dung=ung_dung, ra=ra_file, so_xac_nhan=r['so_xac_nhan'])
+    return r
+
+@mcp.tool()
+def lap_ke_hoach_luong(repo_path: str, ra_dir: str | None = None, luong: str | None = None, co_app_chay: bool | None = None, co_thoi_gian_ranh: bool | None = None,
+                       ung_dung: str | None = None, ngan_sach_giay: int | None = None, openapi_spec: str | None = None, route_map: str | None = None) -> dict:
+    """(phiếu 6.1) LẬP KẾ HOẠCH luồng làm việc cho một dự án; KHÔNG chạy gì. Phát hiện ngôn ngữ/Dockerfile/compose/lockfile của repo_path rồi đề xuất luồng:
+    '1' chỉ có mã (quét tĩnh + truy vết tĩnh), '2' có app chạy (thêm nuclei, docker_bench, ZAP baseline nếu app web), '3' quét sâu định kỳ (ZAP đầy đủ ~45 phút), 'chung' (đối chiếu: một chuỗi cố định không rẽ nhánh).
+    co_app_chay / co_thoi_gian_ranh: chỉ điền khi người dùng ĐÃ nói; để trống thì tool trả câu hỏi trong cau_hoi_cho_nguoi_dung (agent hỏi người dùng, không tự đoán). luong: ép một luồng cụ thể (để so sánh).
+    (v1.7, phiếu 8.5) Trả thêm loai_du_an (chi_ma|web|api|chua_co_ho_so), ngôn ngữ chính và khả năng tự sinh route map; bước route map (tao_route_map auto) cho luồng có quét động; tuy_chon: luật semgrep riêng. App chưa có hồ sơ: tạo ho_so_ung_dung/<ten>.json theo mẫu _mau.json (không cần khởi động lại MCP).
+    Trả cả chuỗi lệnh gọi các tool hiện có (trường buoc) khi có ra_dir; agent tự gọi từng bước theo thứ tự và hỏi lại người dùng trước các bước quét động chủ động."""
+    import luong as LG
+    if not os.path.isdir(repo_path): return {'loi': 'repo_path không phải thư mục'}
+    r = LG.lap_ke_hoach(_ok(repo_path), ra_dir, luong, co_app_chay, co_thoi_gian_ranh, ung_dung, ngan_sach_giay, openapi_spec, route_map)
+    _log('lap_ke_hoach_luong', repo=repo_path, luong=r.get('luong_ap_dung'))
+    return r
 
 
 if __name__ == '__main__':

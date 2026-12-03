@@ -7,6 +7,7 @@ import quet_dong_ud as UD
 
 IMG = {'nuclei': 'projectdiscovery/nuclei:latest', 'zap': 'ghcr.io/zaproxy/zaproxy:stable', 'docker_bench': 'gr2-docker-bench2'}
 CONG_CU_DONG = ['nuclei', 'zap', 'docker_bench']
+CONG_CU_DONG_TUY_CHON = ['zap_baseline']  # chỉ chạy khi ghi rõ trong cong_cu
 ZAP_GIAY_MAC_DINH = 1200  # Claude đề xuất (20 phút), chưa đo; ZAP bản cũ không giới hạn nên treo máy ở lần chạy 22/10/2026
 TOKEN = '{{TOKEN}}'
 MAC_DINH_CHO_PHEP = 'crapi-web,localhost'
@@ -77,7 +78,7 @@ def lay_token(base):
     return j['token'], email
 
 
-def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', cong_cu=None, ung_dung='crapi', bat_zap=False, zap_giay=ZAP_GIAY_MAC_DINH):
+def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', cong_cu=None, ung_dung='crapi', bat_zap=False, zap_giay=ZAP_GIAY_MAC_DINH, zap_ajax=False):
     """v1.4: ZAP chủ động MẶC ĐỊNH TẮT (cong_cu=None -> nuclei + docker_bench). Bật bằng bat_zap=True hoặc ghi 'zap' trong cong_cu. ZAP có giới hạn giờ cứng zap_giay (quá giờ thì xóa container)."""
     cc = list(cong_cu) if cong_cu else [c for c in CONG_CU_DONG if c != 'zap' or bat_zap]; S = []
     hs = UD.HOSO.get(ung_dung)  # None = crAPI (đường cũ, giữ nguyên)
@@ -90,13 +91,21 @@ def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', c
     if 'nuclei' in cc:
         add('nuclei_dast', 'nuclei', 'DAST fuzz các route GET có tham số, có đăng nhập', D + ['-v', o, IMG['nuclei'], '-l', '/out/_dong/urls.txt', '-dast', '-jsonl', '-o', '/out/nuclei_dast.jsonl', '-es', 'info', '-or', '-H', H], ['nuclei_dast.jsonl'])
         add('nuclei_exp', 'nuclei', 'tìm tệp cấu hình lộ (.env...)', D + ['-v', o, IMG['nuclei'], '-u', muc_tieu_mang, '-tags', 'exposure,dotenv,files', '-jsonl', '-o', '/out/nuclei_exp.jsonl', '-es', 'info', '-or', '-H', H], ['nuclei_exp.jsonl'])
+    if 'zap_baseline' in cc and hs and hs['zap'] == 'web':
+        opt = ['-config replacer.full_list(0).description=auth1', '-config replacer.full_list(0).enabled=true', '-config replacer.full_list(0).matchtype=REQ_HEADER',
+               '-config replacer.full_list(0).matchstr=Cookie', '-config replacer.full_list(0).regex=false', "-config 'replacer.full_list(0).replacement=" + TOKEN + "'"]
+        if hs.get('loai_tru_zap'):
+            opt += ["-config 'globalexcludeurl.url_list.url(0).regex=" + hs['loai_tru_zap'] + "'", '-config globalexcludeurl.url_list.url(0).enabled=true']
+        add('zap_baseline_web', 'zap', 'ZAP baseline (spider + quét THỤ ĐỘNG, không tấn công chủ động, giới hạn thời gian) có cookie đăng nhập (CHƯA kiểm chạy thật); ghi ra zap_web.json',
+            D + ['-v', f'{sub}:/zap/wrk:rw', IMG['zap'], 'zap-baseline.py', '-t', muc_tieu_mang, '-J', 'zap_web.json', '-m', '3', '-T', '5', '-I'] + (['-j'] if zap_ajax else []) + ['-z', ' '.join(opt)],
+            ['_dong/zap_web.json'], ok=(0, 1, 2), doi_ten=[(os.path.join(sub, 'zap_web.json'), os.path.join(out, 'zap_web.json'))], timeout=zap_giay)
     if 'zap' in cc and hs and hs['zap'] == 'web':
         opt = ['-config replacer.full_list(0).description=auth1', '-config replacer.full_list(0).enabled=true', '-config replacer.full_list(0).matchtype=REQ_HEADER',
                '-config replacer.full_list(0).matchstr=Cookie', '-config replacer.full_list(0).regex=false', "-config 'replacer.full_list(0).replacement=" + TOKEN + "'"]
         if hs.get('loai_tru_zap'):
             opt += ["-config 'globalexcludeurl.url_list.url(0).regex=" + hs['loai_tru_zap'] + "'", '-config globalexcludeurl.url_list.url(0).enabled=true']
         add('zap_web', 'zap', 'ZAP full-scan (spider + quét chủ động, giới hạn thời gian) có cookie đăng nhập, loại trừ đăng xuất/thiết lập CSDL (cú pháp loại trừ chưa kiểm chạy thật)',
-            D + ['-v', f'{sub}:/zap/wrk:rw', IMG['zap'], 'zap-full-scan.py', '-t', muc_tieu_mang, '-J', 'zap_web.json', '-m', '3', '-T', '20', '-I', '-z', ' '.join(opt)],
+            D + ['-v', f'{sub}:/zap/wrk:rw', IMG['zap'], 'zap-full-scan.py', '-t', muc_tieu_mang, '-J', 'zap_web.json', '-m', '3', '-T', '20', '-I'] + (['-j'] if zap_ajax else []) + ['-z', ' '.join(opt)],
             ['_dong/zap_web.json'], ok=(0, 1, 2), doi_ten=[(os.path.join(sub, 'zap_web.json'), os.path.join(out, 'zap_web.json'))], timeout=zap_giay)
     elif 'zap' in cc:
         opt = ' '.join(['-config replacer.full_list(0).description=auth1', '-config replacer.full_list(0).enabled=true', '-config replacer.full_list(0).matchtype=REQ_HEADER',
