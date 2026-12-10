@@ -78,8 +78,24 @@ def lay_token(base):
     return j['token'], email
 
 
+ZAP_SPIDER_PHUT = 3          # = tham số -m đang dùng
+ZAP_DU_PHONG_PHUT = 5        # Claude đặt, chưa đo: khởi động + quét thụ động + ghi báo cáo (phiếu 10.5)
+
+
+def zap_gioi_han_noi_bo(zap_giay, ajax=False, co_spider=True):
+    """Phiếu 10.5: số phút cho ZAP TỰ dừng quét chủ động (và spider AJAX) trước giới hạn cứng, để kịp ghi báo cáo → giữ kết quả từng phần."""
+    spider = (ZAP_SPIDER_PHUT * (2 if ajax else 1)) if co_spider else 0
+    return max(1, int(zap_giay // 60) - spider - ZAP_DU_PHONG_PHUT)
+
+
+def _opt_tu_dung(zap_giay, ajax=False, co_spider=True):
+    o = [f'-config scanner.maxScanDurationInMins={zap_gioi_han_noi_bo(zap_giay, ajax, co_spider)}']
+    if ajax: o.append(f'-config ajaxSpider.maxDuration={ZAP_SPIDER_PHUT}')
+    return o
+
+
 def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', cong_cu=None, ung_dung='crapi', bat_zap=False, zap_giay=ZAP_GIAY_MAC_DINH, zap_ajax=False):
-    """v1.4: ZAP chủ động MẶC ĐỊNH TẮT (cong_cu=None -> nuclei + docker_bench). Bật bằng bat_zap=True hoặc ghi 'zap' trong cong_cu. ZAP có giới hạn giờ cứng zap_giay (quá giờ thì xóa container)."""
+    """v1.4: ZAP chủ động MẶC ĐỊNH TẮT (cong_cu=None -> nuclei + docker_bench). Bật bằng bat_zap=True hoặc ghi 'zap' trong cong_cu. ZAP có giới hạn giờ cứng zap_giay (quá giờ thì xóa container); phiếu 10.5: ZAP tự dừng quét chủ động trước đó để ghi báo cáo (kết quả từng phần)."""
     cc = list(cong_cu) if cong_cu else [c for c in CONG_CU_DONG if c != 'zap' or bat_zap]; S = []
     hs = UD.HOSO.get(ung_dung)  # None = crAPI (đường cũ, giữ nguyên)
     D = ['docker', 'run', '--rm', '--network', mang_docker]
@@ -96,6 +112,7 @@ def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', c
                '-config replacer.full_list(0).matchstr=Cookie', '-config replacer.full_list(0).regex=false', "-config 'replacer.full_list(0).replacement=" + TOKEN + "'"]
         if hs.get('loai_tru_zap'):
             opt += ["-config 'globalexcludeurl.url_list.url(0).regex=" + hs['loai_tru_zap'] + "'", '-config globalexcludeurl.url_list.url(0).enabled=true']
+        opt += _opt_tu_dung(zap_giay, zap_ajax)
         add('zap_baseline_web', 'zap', 'ZAP baseline (spider + quét THỤ ĐỘNG, không tấn công chủ động, giới hạn thời gian) có cookie đăng nhập (CHƯA kiểm chạy thật); ghi ra zap_web.json',
             D + ['-v', f'{sub}:/zap/wrk:rw', IMG['zap'], 'zap-baseline.py', '-t', muc_tieu_mang, '-J', 'zap_web.json', '-m', '3', '-T', '5', '-I'] + (['-j'] if zap_ajax else []) + ['-z', ' '.join(opt)],
             ['_dong/zap_web.json'], ok=(0, 1, 2), doi_ten=[(os.path.join(sub, 'zap_web.json'), os.path.join(out, 'zap_web.json'))], timeout=zap_giay)
@@ -104,12 +121,13 @@ def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', c
                '-config replacer.full_list(0).matchstr=Cookie', '-config replacer.full_list(0).regex=false', "-config 'replacer.full_list(0).replacement=" + TOKEN + "'"]
         if hs.get('loai_tru_zap'):
             opt += ["-config 'globalexcludeurl.url_list.url(0).regex=" + hs['loai_tru_zap'] + "'", '-config globalexcludeurl.url_list.url(0).enabled=true']
+        opt += _opt_tu_dung(zap_giay, zap_ajax)
         add('zap_web', 'zap', 'ZAP full-scan (spider + quét chủ động, giới hạn thời gian) có cookie đăng nhập, loại trừ đăng xuất/thiết lập CSDL (cú pháp loại trừ chưa kiểm chạy thật)',
             D + ['-v', f'{sub}:/zap/wrk:rw', IMG['zap'], 'zap-full-scan.py', '-t', muc_tieu_mang, '-J', 'zap_web.json', '-m', '3', '-T', '20', '-I'] + (['-j'] if zap_ajax else []) + ['-z', ' '.join(opt)],
             ['_dong/zap_web.json'], ok=(0, 1, 2), doi_ten=[(os.path.join(sub, 'zap_web.json'), os.path.join(out, 'zap_web.json'))], timeout=zap_giay)
     elif 'zap' in cc:
         opt = ' '.join(['-config replacer.full_list(0).description=auth1', '-config replacer.full_list(0).enabled=true', '-config replacer.full_list(0).matchtype=REQ_HEADER',
-                        '-config replacer.full_list(0).matchstr=Authorization', '-config replacer.full_list(0).regex=false', "-config 'replacer.full_list(0).replacement=Bearer " + TOKEN + "'"])
+                        '-config replacer.full_list(0).matchstr=Authorization', '-config replacer.full_list(0).regex=false', "-config 'replacer.full_list(0).replacement=Bearer " + TOKEN + "'"] + _opt_tu_dung(zap_giay, co_spider=False))
         add('zap_api', 'zap', 'ZAP api-scan theo OpenAPI, có đăng nhập (cú pháp truyền header chưa kiểm chạy thật)', D + ['-v', f'{sub}:/zap/wrk:rw', IMG['zap'], 'zap-api-scan.py', '-t', '/zap/wrk/spec_zap.json', '-f', 'openapi', '-J', 'zap_api.json', '-I', '-T', '15', '-z', opt],
             ['_dong/zap_api.json'], ok=(0, 1, 2), doi_ten=[(os.path.join(sub, 'zap_api.json'), os.path.join(out, 'zap_api.json'))], timeout=zap_giay)
     if 'docker_bench' in cc:

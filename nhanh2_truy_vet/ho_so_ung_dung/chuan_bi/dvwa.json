@@ -1,0 +1,7 @@
+{
+ "mo_ta": "Tạo/đặt lại CSDL DVWA bằng trang setup.php (cũng đặt lại tài khoản admin/password) trước khi đăng nhập",
+ "nguon": "người cấu hình (Claude viết theo hướng dẫn trên trang setup.php của DVWA, 09/12/2026); cùng tầng với hồ sơ quét động",
+ "buoc": [
+  {"path": "/setup.php", "dang": "form", "lay_truong_an": ["user_token"], "truong": {"create_db": "Create / Reset Database"}, "kiem_chu": "Database has been created"}
+ ]
+}

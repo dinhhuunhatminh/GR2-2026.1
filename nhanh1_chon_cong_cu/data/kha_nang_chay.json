@@ -1,0 +1,31 @@
+{
+ "_nguon": "Chép tự động 07/12/2026 từ mã Nhánh 2 (NhanhPhatTrien/mcp_truy_vet_v4): lib/quet_tinh.py CONG_CU_HO_TRO, CHUA_HO_TRO; lib/quet_dong.py CONG_CU_DONG, ZAP_GIAY_MAC_DINH; server.py TIMEOUT_MAC_DINH. Sửa mã Nhánh 2 thì chép lại (kiểm K2 của PHIEU_GATEWAY.md).",
+ "tinh_ho_tro": [
+  "semgrep",
+  "bandit",
+  "gitleaks",
+  "osv-scanner",
+  "grype",
+  "kics",
+  "dockle",
+  "codeql"
+ ],
+ "chua_ho_tro": {
+  "njsscan": "chưa đóng gói ở giai đoạn 1 (crAPI: 0 phát hiện)",
+  "eslint_security": "cần cấu hình eslint riêng",
+  "eslint_mo_rong": "cần cấu hình eslint riêng"
+ },
+ "dong": [
+  "nuclei",
+  "zap",
+  "docker_bench"
+ ],
+ "can_image": {
+  "grype": "phần quét container image cần tên image đã build (phần lockfile chạy được không cần)",
+  "dockle": "cần tên image đã build"
+ },
+ "gioi_han_giay": {
+  "zap": 1200,
+  "_mac_dinh": 900
+ }
+}

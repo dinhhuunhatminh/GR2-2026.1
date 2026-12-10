@@ -16,7 +16,11 @@ import bao_cao_v3 as BC3    # noqa: E402
 import xep_hang_v4 as XH4   # noqa: E402
 import bao_cao_v4 as BC4    # noqa: E402
 import do_phu as DP         # noqa: E402
-from mcp.server.fastmcp import FastMCP  # noqa: E402
+import truy_vet_dong as TVD  # noqa: E402  (phiếu 9.1, 08/12/2026)
+import gateway2 as GW2      # noqa: E402  (phiếu 10.1, 08/12/2026)
+from mcp.server.fastmcp import FastMCP, Context  # noqa: E402
+import giao_dien_mcp as GD    # noqa: E402  (10/12: giao diện trong khung chat – MCP Apps)
+import cay_uu_tien as CUT     # noqa: E402
 
 VERSION = 'mcp_truy_vet_v3.3-thu-nghiem (BẢN SAO THỬ NGHIỆM của v3.2, thêm do_phu, xep_hang_loi_v4, bao_cao_v4; các tool cũ không đổi) | gốc: mcp_truy_vet_v3.2 (Bước 35, 11/2026; lõi đồ thị v3.1b không đổi; thêm bao_cao_v3 và xep_hang_loi_v3 cho đầu ra truy_vet_v3; các tool khác giữ như mcp_truy_vet_v3.1b)'
 BO_CONG_CU = json.load(open(os.path.join(HERE, 'bo_cong_cu_co_dinh.json'), encoding='utf-8')) if os.path.exists(os.path.join(HERE, 'bo_cong_cu_co_dinh.json')) else {}
@@ -25,6 +29,10 @@ TIMEOUT_MAC_DINH = 900  # giây/công cụ - Claude đề xuất, chưa đo
 JOBS = {}
 LOG = os.path.join(HERE, 'log_goi_tool.jsonl')
 mcp = FastMCP('truy-vet-nhanh2', instructions=(
+    'MẶC ĐỊNH: khi người dùng muốn quét / truy vết / kiểm tra bảo mật cho một repo, dùng gateway_truy_vet (một tool đi cả luồng: nhận biết dự án, route map, quét tĩnh, '
+    'quét động, truy vết, báo cáo, cây ưu tiên). Truyền trace_nhanh1 nếu đã chạy gateway_chon_cong_cu (server chon-cong-cu-bao-mat). thu_muc_lam_viec đặt NGOÀI thư mục repo, '
+    'mỗi lần chạy một thư mục mới: nếu repo là <X>/src/<tên> thì dùng <X>/nhanh2_<tên>_<lần>. Hiển thị trinh_bay_md nguyên văn; không tự trả lời câu hỏi của gateway thay người dùng; '
+    'quyết định R (đang chạy) thì chờ vài phút rồi gọi lại với cùng tham số. Các tool lẻ dưới đây chỉ dùng khi người dùng yêu cầu riêng. '
     'Truy vết lỗ hổng xuyên 6 pha DevOps. Quét động (giai đoạn 2): chay_ung_dung(len, cần xác nhận) -> chay_quet_dong (kế hoạch, rồi xac_nhan) -> truy_vet -> chay_ung_dung(xuong). Trình tự quét tĩnh: kiem_tra_moi_truong -> chay_quet_tinh (mặc định dry_run: chỉ cho xem kế hoạch; chạy thật cần xac_nhan=True và sự đồng ý của người dùng) '
     '-> trang_thai_job -> [tao_route_map] -> truy_vet(loi="ca_hai", repo_path=...) -> xem_vet / bao_cao_vet / bao_cao_so_sanh. '
     'Lõi v2 (đồ thị tài sản) gắn nhãn từng cặp ghép: cung_loi (cùng chỗ + cùng loại lỗi, nên dùng để kết luận), cung_tai_san / chua_ro_ho (chỉ là gợi ý). Chưa có quét động (giai đoạn 2): cạnh L1 (mã<->DAST) sẽ bằng 0, hãy nói rõ với người dùng. '
@@ -70,14 +78,17 @@ def kiem_tra_moi_truong(images: list[str] | None = None) -> dict:
 
 @mcp.tool()
 def chay_quet_tinh(repo_path: str, ra_dir: str, cong_cu: list[str] | None = None, images: list[str] | None = None, xac_nhan: bool = False,
-                   timeout_moi_cong_cu_giay: int = TIMEOUT_MAC_DINH, rules_dir: str | None = None, kics_paths: list[str] | None = None) -> dict:
+                   timeout_moi_cong_cu_giay: int = TIMEOUT_MAC_DINH, rules_dir: str | None = None, kics_paths: list[str] | None = None,
+                   chi_buoc: list[str] | None = None) -> dict:
     """Lập kế hoạch (mặc định) hoặc chạy nền các công cụ quét tĩnh bằng Docker.
     xac_nhan=False: chỉ trả kế hoạch và lệnh, KHÔNG chạy gì. xac_nhan=True: chạy nền, trả job_id (hỏi tiến độ bằng trang_thai_job).
     images: danh sách image (vd ["crapi/crapi-web:latest"]) cho grype-image/dockle (pha RELEASE).
-    kics_paths: đường dẫn (tương đối repo) để GIỚI HẠN phạm vi kics, vd ["deploy/docker", "services/web/Dockerfile"]; bỏ trống = quét toàn repo (nhiều cảnh báo hơn)."""
+    kics_paths: đường dẫn (tương đối repo) để GIỚI HẠN phạm vi kics, vd ["deploy/docker", "services/web/Dockerfile"]; bỏ trống = quét toàn repo (nhiều cảnh báo hơn).
+    chi_buoc: chỉ chạy các bước có id này (ví dụ ["grype_dir"]) — dùng để chạy lại riêng bước lỗi."""
     repo = _ok(repo_path); out = _ok(ra_dir, phai_ton_tai=False)
     if rules_dir: rules_dir = _ok(rules_dir, phai_ton_tai=False)
     steps, notes = QT.ke_hoach(repo, out, cong_cu, images, rules_dir, kics_paths)
+    if chi_buoc: steps = [s for s in steps if s['id'] in set(chi_buoc)]   # phiếu 10.3: chạy lại riêng bước lỗi
     if not xac_nhan:
         _log('chay_quet_tinh', che_do='ke_hoach', repo=repo)
         return {'che_do': 'ke_hoach (chưa chạy gì)', 'so_buoc': len(steps), 'ghi_chu': notes, 'buoc': [{'id': s['id'], 'mo_ta': s['mo_ta'], 'lenh': ' '.join(s['lenh'])} for s in steps],
@@ -354,6 +365,42 @@ def bao_cao_vet(ket_qua_file: str, ra_html: str) -> dict:
     r = BC.sinh(_ok(ket_qua_file), _ok(ra_html, phai_ton_tai=False)); return r
 
 
+UI_N2 = 'ui://truy-vet-nhanh2/gateway'
+
+
+@mcp.resource(UI_N2, name='giao_dien_nhanh2', description='Giao diện trong khung chat: tiến trình gateway Nhánh 2 và cây ưu tiên (dựng từ gateway2_trace.json, cay_uu_tien.json)', mime_type=GD.MIME)
+def _giao_dien_n2() -> str:
+    return GD.trang('Nhánh 2 · truy vết', {'gateway': GD.chuyen_mau(open(GW2.MAU_VIEW, encoding='utf-8').read()), 'cay': GD.chuyen_mau(CUT.TPL)})
+
+
+@mcp.tool(meta=GD.meta_tool(UI_N2, chi_app=True))
+def du_lieu_giao_dien(thu_muc_lam_viec: str) -> dict:
+    """CHỈ dành cho giao diện trong khung chat (agent không cần gọi): trả dữ liệu cây ưu tiên đã ghi ở <thu_muc_lam_viec>/cay_uu_tien.json. Không chạy gì."""
+    try:
+        W = _ok(thu_muc_lam_viec); f = os.path.join(W, 'cay_uu_tien.json')
+        if not os.path.isfile(f): return {'loi': 'chưa có cay_uu_tien.json'}
+        D = json.load(open(f, encoding='utf-8'))
+    except Exception as e:
+        return {'loi': str(e)}
+    from mcp.types import CallToolResult, TextContent
+    return CallToolResult(content=[TextContent(type='text', text=f"đã gửi dữ liệu cây ưu tiên ({D.get('so_dong_cap_1')} dòng) cho giao diện")], structuredContent={'cay': D})
+
+
+@mcp.tool(meta=GD.meta_tool(UI_N2))
+def cay_uu_tien(thu_muc_lam_viec: str, trace_nhanh1: str | None = None) -> dict:
+    """(10/12/2026) Cây ưu tiên từ kết quả truy vết trong thu_muc_lam_viec (cần ket_qua_truy_vet.json; dùng thêm truy_vet_dong.json, quet/*).
+    Nhóm theo BẰNG CHỨNG: Sửa ngay (L1/D2), Nên xem (mã gắn route, động D1, bí mật, L4), Theo dõi (thư viện gộp theo gói nguồn, cấu hình,
+    cảnh báo web chung, mã không gắn route), Chưa kiểm được (khoảng trống Nhánh 1, cần trace_nhanh1). Mức nghiêm trọng chỉ xếp trong nhóm.
+    Ghi <thu_muc>/cay_uu_tien.html (có nút Xuất PDF) và .json. Không chạy quét, không dùng AI. gateway_truy_vet tự gọi ở bước báo cáo (G6)."""
+    W = _ok(thu_muc_lam_viec); t1 = _ok(trace_nhanh1) if trace_nhanh1 else None
+    if not os.path.isfile(os.path.join(W, 'ket_qua_truy_vet.json')): return {'loi': 'thiếu ket_qua_truy_vet.json trong thư mục (chạy truy vết trước)'}
+    c = CUT.xuat(W, t1)
+    r = {'html': os.path.join(W, 'cay_uu_tien.html'), 'json': os.path.join(W, 'cay_uu_tien.json'), 'tong_phat_hien': c['tong_phat_hien'], 'so_dong_cap_1': c['so_dong_cap_1'],
+            'so_muc': {k: len(v) for k, v in c['nhom'].items()}, 'sua_ngay': [x['tieu_de'] for x in c['nhom']['sua_ngay']],
+            'chi_dan': 'Cây đã hiện trong khung chat (giao diện MCP); bản tệp html có nút Xuất PDF. Không viết lại cây bằng lời. Không thấy lỗi ở một họ lỗi ≠ an toàn.'}
+    return GD.ket_qua(r, {'ten': 'cay', 'du_lieu': None, 'cay_thu_muc': W, 'mac_dinh': 'cay'})
+
+
 @mcp.tool()
 def xep_hang_loi(ket_qua_file: str, top: int = 30, ra_html: str | None = None, theo_loai: bool = False) -> dict:
     """Xếp hạng lỗi bằng QUY TẮC cố định (không dùng AI): mức nặng do công cụ báo → tier (tin cậy) → được quét động xác nhận → ổn định. Gom lỗi giống nhau thành nhóm.
@@ -492,6 +539,91 @@ def lap_ke_hoach_luong(repo_path: str, ra_dir: str | None = None, luong: str | N
     r = LG.lap_ke_hoach(_ok(repo_path), ra_dir, luong, co_app_chay, co_thoi_gian_ranh, ung_dung, ngan_sach_giay, openapi_spec, route_map)
     _log('lap_ke_hoach_luong', repo=repo_path, luong=r.get('luong_ap_dung'))
     return r
+
+
+@mcp.tool()
+def truy_vet_dong(ket_qua_file: str, route_map: str, ra_file: str) -> dict:
+    """(Phiếu 9.1, 08/12/2026) Truy vết có phía ĐỘNG tham gia chủ động, lớp ngoài lõi (không sửa lõi, không sửa tệp của truy_vet).
+    Đầu vào: ket_qua_file = đầu ra của truy_vet (v1); route_map = route map đã dùng (nên là route map tự sinh của tao_route_map).
+    D1 (động → mã): phát hiện động (họ khác 'khac') khớp route mẫu → nối tới hàm xử lý route trong route map; vị trí mã là SUY RA, không phải công cụ phát hiện.
+    D2 (động ↔ động): hai phát hiện động khác nguồn (zap / nuclei / component) cùng họ, cùng route → xác nhận chéo, không cần phía tĩnh.
+    Sức nặng bằng chứng: L1 > D2 > D1. Khi trình bày phải nói rõ D1/D2 là bằng chứng yếu hơn L1. Không chạy quét."""
+    try:
+        kq, rm, ra = _ok(ket_qua_file), _ok(route_map), _ok(ra_file, phai_ton_tai=False)
+    except Exception as e:
+        return {'loi': str(e)}
+    r = TVD.chay(kq, rm, ra)
+    _log('truy_vet_dong', ket_qua_file=kq, route_map=rm, ra_file=ra)
+    return {'ra_file': ra, 'phien_ban': r['phien_ban'], 'luat': r['luat'], 'tom_tat': r['tom_tat'],
+            'vi_du_D1_chua_co_L1': [x for x in r['D1'] if not x['da_co_L1']][:8], 'D2_cum': r['D2_cum'][:10]}
+
+
+def _mo_trang(duong_dan):
+    """(10/12) Mở trang HTML bằng trình duyệt mặc định trên máy người dùng (chỉ Windows, chỉ khi không đặt VSECOPS_KHONG_MO_TRANG).
+    Lỗi khi mở không làm hỏng lượt gateway. Trả True nếu đã gửi lệnh mở."""
+    if os.name != 'nt' or os.environ.get('VSECOPS_KHONG_MO_TRANG'): return False
+    try: os.startfile(duong_dan); return True
+    except Exception: return False
+
+
+def _mo_mot_lan(duong_dan, mo=None):
+    """Mở trang nếu CHƯA từng mở (đánh dấu bằng tệp <trang>.da_mo cạnh trang); trả True nếu lần này đã mở."""
+    dau = duong_dan + '.da_mo'
+    if os.path.exists(dau): return False
+    if (mo or _mo_trang)(duong_dan):
+        try: open(dau, 'w').close()
+        except Exception: pass
+        return True
+    return False
+
+
+@mcp.tool(meta=GD.meta_tool(UI_N2))
+def gateway_truy_vet(thu_muc_lam_viec: str, repo_path: str, ung_dung: str | None = None, trace_nhanh1: str | None = None,
+                     cho_phep_quet_dong: bool | None = None, quet_zap_sau: bool | None = None, zap_gioi_han_giay: int | None = None,
+                     bat_app: bool | None = None, compose_file: str | None = None, openapi_spec: str | None = None, da_xem: list[str] | None = None,
+                     lam_lai: list[str] | None = None, cho_phep_chuan_bi: bool | None = None, zap_ajax: bool | None = None,
+                     chay_lai: list[str] | None = None, ctx: Context = None) -> dict:
+    """(Phiếu 10.1, 08/12/2026) Decision gateway cho cả pipeline Nhánh 2: G1 nhận biết dự án (quy tắc) → G2 route map → G3 quét tĩnh (TỰ CHẠY)
+    → G4 quét động (HỎI cho phép; ZAP chỉ khi Nhánh 1 chọn hoặc người dùng chọn lượt quét sâu) → G5 truy vết L0–L4 + D1/D2 → G6 báo cáo.
+    HIỂN THỊ trinh_bay_md NGUYÊN VĂN (khuôn cố định), chỉ thêm nhận xét riêng SAU nó. Không tự trả lời câu hỏi thay người dùng.
+    Gọi lại với CÙNG thu_muc_lam_viec để đi tiếp (bước dài chạy nền: gọi lại để xem tiến độ). trace_nhanh1: đường dẫn gateway_trace.json của gateway Nhánh 1
+    (lấy bộ công cụ, tên image, câu trả lời cho phép quét động). Trả lời câu hỏi bằng: cho_phep_quet_dong, quet_zap_sau, bat_app + compose_file, da_xem. lam_lai=["G4"] (hoặc G2..G6): làm lại bước đó và các bước sau. cho_phep_chuan_bi: chạy bước chuẩn bị app (ho_so_ung_dung/chuan_bi/<app>.json). zap_ajax: trả lời câu hỏi spider AJAX. chay_lai=["grype_dir"]: chạy lại RIÊNG bước quét tĩnh bị lỗi (id như trên chip ⚠️ của G3), rồi truy vết lại (phiếu 10.3)."""
+    try:
+        W = _ok(thu_muc_lam_viec, phai_ton_tai=False); repo = _ok(repo_path)
+        t1 = _ok(trace_nhanh1) if trace_nhanh1 else None
+        cf = _ok(compose_file) if compose_file else None
+        sp = _ok(openapi_spec) if openapi_spec else None
+    except Exception as e:
+        return {'loi': str(e)}
+    tr = GW2.doc(W)
+    if tr and os.path.realpath(tr.get('repo', '')) != repo: return {'loi': f"thu_muc_lam_viec đang dùng cho repo khác ({tr.get('repo')})"}
+    truoc = tr['luot'][-1] if tr else None
+    ts = {'thu_muc_lam_viec': W, 'repo_path': repo, 'ung_dung': ung_dung, 'trace_nhanh1': t1, 'cho_phep_quet_dong': cho_phep_quet_dong, 'quet_zap_sau': quet_zap_sau,
+          'zap_gioi_han_giay': zap_gioi_han_giay, 'bat_app': bat_app, 'compose_file': cf, 'openapi_spec': sp, 'da_xem': sorted(da_xem or []), 'lam_lai': sorted(lam_lai or []), 'cho_phep_chuan_bi': cho_phep_chuan_bi, 'zap_ajax': zap_ajax, 'chay_lai': sorted(chay_lai or [])}
+    F = {'JOBS': JOBS, 'QT': QT, 'QD': QD, 'HOSO': QD.UD.HOSO, 'tao_route_map': tao_route_map, 'chay_quet_tinh': chay_quet_tinh, 'chay_quet_dong': chay_quet_dong,
+         'chay_ung_dung': chay_ung_dung, 'truy_vet': truy_vet, 'bao_cao_vet': bao_cao_vet, 'THU_MUC_HO_SO': os.path.join(HERE, 'ho_so_ung_dung')}
+    try:
+        L = GW2.chay(F, ts, (truoc['luot'] + 1) if truoc else 1, truoc)
+        p, v = GW2.ghi(W, L, repo)
+    except Exception as e:
+        import traceback
+        return {'loi': f'lỗi gateway: {type(e).__name__}: {e}', 'chi_tiet': traceback.format_exc()[-800:]}
+    _log('gateway_truy_vet', thu_muc=W, luot=L['luot'], quyet_dinh=L['quyet_dinh'])
+    co_ui = GD.client_co_ui(ctx)                               # 10/12 khuya: host có MCP Apps → hiện trong khung chat, không mở trình duyệt
+    mo_tay = not co_ui or os.environ.get('VSECOPS_MO_TRANG') == 'luon'
+    da_mo = []
+    cay = ((L.get('trang_thai_buoc') or {}).get('G6') or {}).get('cay') or {}
+    if mo_tay:
+        if _mo_mot_lan(v, _mo_trang): da_mo.append(v)
+        if cay.get('html') and any('sinh cây ưu tiên' in e['mo_ta'] for e in L.get('su_kien', [])) and _mo_trang(cay['html']): da_mo.append(cay['html'])
+    _log('gateway_truy_vet/giao_dien', co_ui=co_ui, da_mo_trinh_duyet=da_mo, **GD.mo_ta_client(ctx))
+    co_cay = bool(cay.get('html')) and os.path.isfile(os.path.join(W, 'cay_uu_tien.json'))
+    tra = {'trinh_bay_md': GW2.trinh_bay_md(L, v), 'quyet_dinh': L['quyet_dinh'], 'cau_hoi': L['cau_hoi'], 'luot': L['luot'], 'tep_trace': p, 'trang_xem': v,
+           'da_hien_trong_chat': co_ui, 'da_mo_trang': da_mo,
+           'chi_dan': 'Hiển thị trinh_bay_md nguyên văn. Nếu quyết định R (đang chạy): gọi lại sau ít phút để xem tiến độ.'
+                      + (' Tiến trình gateway' + (' và cây ưu tiên (thẻ "Cây ưu tiên", mở sẵn)' if co_cay else '') + ' đã hiện ngay dưới lời gọi tool này (giao diện MCP dựng từ trace): KHÔNG viết lại bảng, cây hay số liệu bằng lời; nhận xét riêng (nếu có) ngắn và ghi rõ là nhận xét.' if co_ui else '')
+                      + (' Đã mở trong trình duyệt của người dùng: ' + '; '.join(da_mo) + ' — báo người dùng một câu.' if da_mo else '')}
+    return GD.ket_qua(tra, {'ten': 'gateway', 'du_lieu': GD.gon(GW2.doc(W)), 'cay_thu_muc': W if co_cay else None, 'mac_dinh': 'cay' if co_cay else 'gateway'})
 
 
 if __name__ == '__main__':

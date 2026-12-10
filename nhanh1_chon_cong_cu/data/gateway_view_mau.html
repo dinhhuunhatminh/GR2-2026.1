@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gateway Nhánh 1</title>
+<style>
+:root{--bg:#fafaf7;--card:#fff;--tx:#222;--mu:#6b6b66;--bd:#d9d7cf;
+--g-bg:#eaf3de;--g-bd:#3b6d11;--g-tx:#27500a;--a-bg:#faeeda;--a-bd:#854f0b;--a-tx:#633806;
+--p-bg:#eeedfe;--p-bd:#534ab7;--p-tx:#3c3489;--x-bg:#f1efe8;--x-bd:#888780;--x-tx:#5f5e5a;--r-bg:#fcebeb;--r-bd:#a32d2d;--r-tx:#791f1f}
+@media (prefers-color-scheme:dark){:root{--bg:#1f1f1d;--card:#2a2a28;--tx:#eee;--mu:#aaa;--bd:#444;
+--g-bg:#27500a;--g-bd:#97c459;--g-tx:#eaf3de;--a-bg:#633806;--a-bd:#ef9f27;--a-tx:#faeeda;
+--p-bg:#3c3489;--p-bd:#afa9ec;--p-tx:#eeedfe;--x-bg:#444441;--x-bd:#b4b2a9;--x-tx:#d3d1c7;--r-bg:#791f1f;--r-bd:#f09595;--r-tx:#fcebeb}}
+*{box-sizing:border-box}
+body{margin:0;padding:20px;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--tx)}
+h1{font-size:18px;font-weight:500;margin:0 0 2px}
+.sub{color:var(--mu);font-size:13px;margin-bottom:12px}
+.stage-wrap{display:flex;gap:18px;align-items:flex-start;position:relative;padding-bottom:22px}
+.stage-wrap:not(:last-child)::after{content:"";position:absolute;left:105px;top:100%;margin-top:-22px;height:22px;border-left:1.5px solid var(--bd)}
+.stage{width:210px;flex:none;border-radius:8px;border:1px solid;padding:8px 12px}
+.stage .t{font-weight:500}.stage .s{font-size:12px;opacity:.9}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding-top:4px;flex:1}
+.chip{border:1px solid;border-radius:5px;padding:4px 10px;font-size:13px;cursor:pointer;font-family:inherit}
+.chip.sel{outline:2px solid var(--tx);outline-offset:1px}
+.xong{background:var(--g-bg);border-color:var(--g-bd);color:var(--g-tx)}
+.cho,.canh_bao{background:var(--a-bg);border-color:var(--a-bd);color:var(--a-tx)}
+.bat_buoc{background:var(--p-bg);border-color:var(--p-bd);color:var(--p-tx)}
+.loai,.khong_chay,.chua{background:var(--x-bg);border-color:var(--x-bd);color:var(--x-tx);border-style:dashed}
+.khong_chon{background:transparent;border-color:var(--x-bd);color:var(--x-tx)}
+.bo{background:var(--x-bg);border-color:var(--x-bd);color:var(--x-tx);border-style:dashed;opacity:.55;text-decoration:line-through}
+.loi{background:var(--r-bg);border-color:var(--r-bd);color:var(--r-tx)}
+.note{font-size:12px;color:var(--mu);width:100%}
+.detail{min-height:24px;font-size:13px;margin:4px 0 14px;color:var(--tx)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mu);margin:4px 0 8px}
+.legend span.k{display:inline-block;width:12px;height:12px;border:1px solid;border-radius:2px;vertical-align:-2px;margin-right:5px}
+.panel{margin-top:6px;border:1px solid var(--bd);border-radius:8px;background:var(--card);padding:10px 14px}
+.panel h2{font-size:14px;font-weight:500;margin:0 0 6px}
+ol,ul{margin:0;padding-left:20px}li{font-size:13px}
+.muted{color:var(--mu);font-size:13px}
+label.hide{font-size:13px;color:var(--mu);cursor:pointer}
+</style>
+</head>
+<body>
+<h1 id="tieu_de">Gateway Nhánh 1</h1>
+<div class="sub" id="phu_de"></div>
+<div class="legend">
+ <span><span class="k xong"></span>Xong</span><span><span class="k cho"></span>Chờ bạn / cảnh báo</span>
+ <span><span class="k bat_buoc"></span>Bạn bắt buộc</span><span><span class="k bo"></span>Bạn bỏ</span>
+ <span><span class="k khong_chay"></span>Không áp dụng / chưa chạy được</span><span><span class="k khong_chon"></span>Không được chọn</span>
+ <label class="hide"><input type="checkbox" id="an_bo"> Ẩn công cụ đã bỏ</label>
+</div>
+<div class="detail" id="detail"><span class="muted">Bấm vào một công cụ để xem lý do.</span></div>
+<div id="cay"></div>
+<div class="panel"><h2>Câu hỏi đang chờ</h2><ol id="cau_hoi"></ol></div>
+<div class="panel"><h2>Lịch sử thao tác</h2><ul id="log"></ul></div>
+<script>
+const TRACE = /*__TRACE__*/null;
+const KH = {G0:"",G1:"",G2:"",G3:"",G4:"",G5:""};
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+let sel = null;
+function render(){
+  if(!TRACE){document.getElementById("cay").innerHTML='<p class="muted">Chưa có dữ liệu.</p>';return;}
+  const L = TRACE.luot[TRACE.luot.length-1];
+  const anBo = document.getElementById("an_bo").checked;
+  const ns = L.tong ? L.tong.ngan_sach_s : L.tham_so.ngan_sach_giay;
+  document.getElementById("tieu_de").textContent = "Gateway Nhánh 1 · " + (TRACE.repo||"").split(/[\\/]/).filter(Boolean).pop();
+  document.getElementById("phu_de").textContent = `${ns != null ? "ngân sách " + ns + " giây" : "chưa có ngân sách"} · lượt ${L.luot} · ${L.luc} · tự làm mới mỗi 3 giây`;
+  let h = "";
+  for(const b of L.cay){
+    const chips = b.chips.filter(c=>!(anBo && c.trang_thai==="bo")).map((c,i)=>
+      `<button class="chip ${c.trang_thai}${sel===b.id+":"+c.ten?" sel":""}" data-k="${esc(b.id+":"+c.ten)}" data-ly="${esc(c.ly_do)}">${esc(c.nhan||c.ten)}</button>`).join("");
+    const notes = (b.ghi_chu||[]).map(g=>`<div class="note">${esc(g)}</div>`).join("");
+    h += `<div class="stage-wrap"><div class="stage ${b.trang_thai}"><div class="t">${b.id} · ${esc(b.ten)}</div><div class="s">${esc(b.tom_tat)}</div></div><div class="chips">${chips}${notes}</div></div>`;
+  }
+  document.getElementById("cay").innerHTML = h;
+  document.querySelectorAll(".chip[data-k]").forEach(el=>el.onclick=()=>{sel=el.dataset.k;
+    document.getElementById("detail").innerHTML=`<b style="font-weight:500">${esc(sel.split(":").slice(1).join(":"))}</b>: ${esc(el.dataset.ly)||'<span class="muted">không có ghi chú</span>'}`;
+    luu();render();});
+  document.getElementById("cau_hoi").innerHTML = L.cau_hoi.length ? L.cau_hoi.map(q=>`<li>${esc(q.noi_dung)}<ul>${q.lua_chon.map(x=>`<li class="muted">${esc(x)}</li>`).join("")}</ul></li>`).join("") : '<li class="muted">Không có</li>';
+  const ev = TRACE.luot.flatMap(x=>x.su_kien);
+  document.getElementById("log").innerHTML = ev.length ? ev.map(e=>`<li>Lượt ${e.luot}: ${esc(e.mo_ta)}</li>`).join("") : '<li class="muted">Chưa có</li>';
+}
+function luu(){location.hash = (document.getElementById("an_bo").checked?"an":"") + (sel?"|"+encodeURIComponent(sel):"");}
+(function(){const h=decodeURIComponent(location.hash.slice(1));if(h.startsWith("an"))document.getElementById("an_bo").checked=true;const p=h.split("|");if(p[1])sel=p[1];})();
+document.getElementById("an_bo").onchange=()=>{luu();render();};
+render();
+if(sel){const el=document.querySelector(`.chip[data-k="${CSS.escape(sel)}"]`);if(el)el.click();}
+setInterval(()=>{if(document.visibilityState==="visible")location.reload();},3000);
+</script>
+</body>
+</html>
