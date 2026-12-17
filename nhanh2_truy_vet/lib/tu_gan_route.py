@@ -8,6 +8,7 @@ from tree_sitter_language_pack import get_parser
 REPO, RM, RA = sys.argv[1:4]; BC = sys.argv[4] if len(sys.argv) > 4 else None
 LANG = {'.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.py': 'python', '.php': 'php'}
 BO = {'node_modules', 'vendor', 'test', 'tests', 'docs', '.git', 'dist', 'build', 'public'}
+BO |= {'seeds', 'fixtures', '__fixtures__', '__mocks__', 'mocks', 'samples', 'sample', 'testdata', 'benchmark', 'benchmarks', 'e2e', 'cypress'}   # 11.11: thư mục mã mẫu/dữ liệu thử (Claude đặt theo quy ước phổ biến; 'seeds' lộ ra từ vulnerable-node)
 MAX_HOP, HUB = 3, 3
 HUB_ROUTE = int(sys.argv[5]) if len(sys.argv) > 5 else 0  # 0 = tắt (lần 1); 3 = hàm tới từ >3 route là Hub (như lõi v3)
 PARS = {}

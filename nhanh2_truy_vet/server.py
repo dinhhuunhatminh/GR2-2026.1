@@ -582,12 +582,16 @@ def gateway_truy_vet(thu_muc_lam_viec: str, repo_path: str, ung_dung: str | None
                      cho_phep_quet_dong: bool | None = None, quet_zap_sau: bool | None = None, zap_gioi_han_giay: int | None = None,
                      bat_app: bool | None = None, compose_file: str | None = None, openapi_spec: str | None = None, da_xem: list[str] | None = None,
                      lam_lai: list[str] | None = None, cho_phep_chuan_bi: bool | None = None, zap_ajax: bool | None = None,
-                     chay_lai: list[str] | None = None, ctx: Context = None) -> dict:
-    """(Phiếu 10.1, 08/12/2026) Decision gateway cho cả pipeline Nhánh 2: G1 nhận biết dự án (quy tắc) → G2 route map → G3 quét tĩnh (TỰ CHẠY)
+                     chay_lai: list[str] | None = None, ho_so_tu_sinh: bool | None = None, noi_dung_soan: dict | None = None, ctx: Context = None) -> dict:
+    """BƯỚC 2/2 BẮT BUỘC khi quét bảo mật một repo: gọi SAU gateway_chon_cong_cu (server chon-cong-cu-bao-mat), truyền trace_nhanh1. Câu hỏi của gateway: hỏi lại người dùng, không tự trả lời. (Phiếu 10.1, 08/12/2026) Decision gateway cho cả pipeline Nhánh 2: G1 nhận biết dự án (quy tắc) → G2 route map → G3 quét tĩnh (TỰ CHẠY)
     → G4 quét động (HỎI cho phép; ZAP chỉ khi Nhánh 1 chọn hoặc người dùng chọn lượt quét sâu) → G5 truy vết L0–L4 + D1/D2 → G6 báo cáo.
     HIỂN THỊ trinh_bay_md NGUYÊN VĂN (khuôn cố định), chỉ thêm nhận xét riêng SAU nó. Không tự trả lời câu hỏi thay người dùng.
     Gọi lại với CÙNG thu_muc_lam_viec để đi tiếp (bước dài chạy nền: gọi lại để xem tiến độ). trace_nhanh1: đường dẫn gateway_trace.json của gateway Nhánh 1
-    (lấy bộ công cụ, tên image, câu trả lời cho phép quét động). Trả lời câu hỏi bằng: cho_phep_quet_dong, quet_zap_sau, bat_app + compose_file, da_xem. lam_lai=["G4"] (hoặc G2..G6): làm lại bước đó và các bước sau. cho_phep_chuan_bi: chạy bước chuẩn bị app (ho_so_ung_dung/chuan_bi/<app>.json). zap_ajax: trả lời câu hỏi spider AJAX. chay_lai=["grype_dir"]: chạy lại RIÊNG bước quét tĩnh bị lỗi (id như trên chip ⚠️ của G3), rồi truy vết lại (phiếu 10.3)."""
+    (lấy bộ công cụ, tên image, câu trả lời cho phép quét động). Trả lời câu hỏi bằng: cho_phep_quet_dong, quet_zap_sau, bat_app + compose_file, da_xem. lam_lai=["G4"] (hoặc G2..G6): làm lại bước đó và các bước sau. cho_phep_chuan_bi: chạy bước chuẩn bị app (ho_so_ung_dung/chuan_bi/<app>.json). zap_ajax: trả lời câu hỏi spider AJAX. chay_lai=["grype_dir"]: chạy lại RIÊNG bước quét tĩnh bị lỗi (id như trên chip ⚠️ của G3), rồi truy vết lại (phiếu 10.3). ho_so_tu_sinh=true (phiếu 11.2): trả lời câu hỏi tự soạn hồ sơ quét động không đăng nhập cho app chưa có hồ sơ (gateway tự bật app, đọc container, ghi ho_so_ung_dung/<tên>.json).
+    PHIẾU 11.3 — YÊU CẦU SOẠN CHO AGENT: khi kết quả có "yeu_cau_soan" (compose / ho_so / route_bo_sung), BẠN (agent gọi tool) nên tự soạn: đọc các tệp nêu ở nen_doc trong repo,
+    soạn ĐÚNG khuôn ở "khuon", rồi gọi lại với CÙNG thu_muc_lam_viec và noi_dung_soan={"<id>": <nội dung>} (compose: chuỗi YAML; ho_so: object JSON; route_bo_sung: danh sách).
+    Chỉ nêu điều đọc thấy trong mã, không bịa. Gateway kiểm (lược đồ, an toàn, chạy thử, đối chiếu tệp/dòng) trước khi dùng; bị từ chối thì sửa theo loi_lan_truoc/loai_lan_truoc.
+    Không muốn soạn: da_xem=["soan:<id>"]. Đã có hồ sơ thì nội dung gửi lại KHÔNG được dùng (agent_soan_luot_nay báo bo_qua); thay hồ sơ DO AGENT SOẠN: gửi lại kèm lam_lai=["G4"] (hồ sơ viết tay không thay được). Lệnh quét vẫn do MCP; agent chỉ soạn cấu hình/dữ liệu đầu vào."""
     try:
         W = _ok(thu_muc_lam_viec, phai_ton_tai=False); repo = _ok(repo_path)
         t1 = _ok(trace_nhanh1) if trace_nhanh1 else None
@@ -599,9 +603,10 @@ def gateway_truy_vet(thu_muc_lam_viec: str, repo_path: str, ung_dung: str | None
     if tr and os.path.realpath(tr.get('repo', '')) != repo: return {'loi': f"thu_muc_lam_viec đang dùng cho repo khác ({tr.get('repo')})"}
     truoc = tr['luot'][-1] if tr else None
     ts = {'thu_muc_lam_viec': W, 'repo_path': repo, 'ung_dung': ung_dung, 'trace_nhanh1': t1, 'cho_phep_quet_dong': cho_phep_quet_dong, 'quet_zap_sau': quet_zap_sau,
-          'zap_gioi_han_giay': zap_gioi_han_giay, 'bat_app': bat_app, 'compose_file': cf, 'openapi_spec': sp, 'da_xem': sorted(da_xem or []), 'lam_lai': sorted(lam_lai or []), 'cho_phep_chuan_bi': cho_phep_chuan_bi, 'zap_ajax': zap_ajax, 'chay_lai': sorted(chay_lai or [])}
+          'zap_gioi_han_giay': zap_gioi_han_giay, 'bat_app': bat_app, 'compose_file': cf, 'openapi_spec': sp, 'da_xem': sorted(da_xem or []), 'lam_lai': sorted(lam_lai or []), 'cho_phep_chuan_bi': cho_phep_chuan_bi, 'zap_ajax': zap_ajax, 'chay_lai': sorted(chay_lai or []), 'ho_so_tu_sinh': ho_so_tu_sinh, 'noi_dung_soan': noi_dung_soan or None}
     F = {'JOBS': JOBS, 'QT': QT, 'QD': QD, 'HOSO': QD.UD.HOSO, 'tao_route_map': tao_route_map, 'chay_quet_tinh': chay_quet_tinh, 'chay_quet_dong': chay_quet_dong,
-         'chay_ung_dung': chay_ung_dung, 'truy_vet': truy_vet, 'bao_cao_vet': bao_cao_vet, 'THU_MUC_HO_SO': os.path.join(HERE, 'ho_so_ung_dung')}
+         'chay_ung_dung': chay_ung_dung, 'truy_vet': truy_vet, 'bao_cao_vet': bao_cao_vet, 'THU_MUC_HO_SO': os.path.join(HERE, 'ho_so_ung_dung'),
+         'kiem_ho_so': QD.UD.kiem_ho_so, 'lay_xac_thuc': QD.UD.lay_xac_thuc}
     try:
         L = GW2.chay(F, ts, (truoc['luot'] + 1) if truoc else 1, truoc)
         p, v = GW2.ghi(W, L, repo)
@@ -616,15 +621,25 @@ def gateway_truy_vet(thu_muc_lam_viec: str, repo_path: str, ung_dung: str | None
     if mo_tay:
         if _mo_mot_lan(v, _mo_trang): da_mo.append(v)
         if cay.get('html') and any('sinh cây ưu tiên' in e['mo_ta'] for e in L.get('su_kien', [])) and _mo_trang(cay['html']): da_mo.append(cay['html'])
-    _log('gateway_truy_vet/giao_dien', co_ui=co_ui, da_mo_trinh_duyet=da_mo, **GD.mo_ta_client(ctx))
+    try: _sp = bool(getattr(ctx.session.client_params.capabilities, 'sampling', None))
+    except Exception: _sp = None
+    _log('gateway_truy_vet/giao_dien', co_ui=co_ui, da_mo_trinh_duyet=da_mo, client_sampling=_sp, **GD.mo_ta_client(ctx))   # 11.3: ghi khả năng sampling của client
     co_cay = bool(cay.get('html')) and os.path.isfile(os.path.join(W, 'cay_uu_tien.json'))
-    tra = {'trinh_bay_md': GW2.trinh_bay_md(L, v), 'quyet_dinh': L['quyet_dinh'], 'cau_hoi': L['cau_hoi'], 'luot': L['luot'], 'tep_trace': p, 'trang_xem': v,
+    tra = {'trinh_bay_md': GW2.trinh_bay_md(L, v), 'quyet_dinh': L['quyet_dinh'], 'cau_hoi': L['cau_hoi'], 'yeu_cau_soan': L.get('yeu_cau_soan') or [], 'agent_soan_luot_nay': L.get('agent_soan_luot_nay') or [],
+           'luot': L['luot'], 'tep_trace': p, 'trang_xem': v,
            'da_hien_trong_chat': co_ui, 'da_mo_trang': da_mo,
            'chi_dan': 'Hiển thị trinh_bay_md nguyên văn. Nếu quyết định R (đang chạy): gọi lại sau ít phút để xem tiến độ.'
                       + (' Tiến trình gateway' + (' và cây ưu tiên (thẻ "Cây ưu tiên", mở sẵn)' if co_cay else '') + ' đã hiện ngay dưới lời gọi tool này (giao diện MCP dựng từ trace): KHÔNG viết lại bảng, cây hay số liệu bằng lời; nhận xét riêng (nếu có) ngắn và ghi rõ là nhận xét.' if co_ui else '')
-                      + (' Đã mở trong trình duyệt của người dùng: ' + '; '.join(da_mo) + ' — báo người dùng một câu.' if da_mo else '')}
+                      + (' Đã mở trong trình duyệt của người dùng: ' + '; '.join(da_mo) + ' — báo người dùng một câu.' if da_mo else '')
+                      + (' CÓ yeu_cau_soan: bạn (agent) đọc mã repo và soạn theo khuôn rồi gọi lại với noi_dung_soan (xem mô tả tool); câu hỏi cho người dùng (cau_hoi) vẫn hỏi người dùng.' if L.get('yeu_cau_soan') else '')}
     return GD.ket_qua(tra, {'ten': 'gateway', 'du_lieu': GD.gon(GW2.doc(W)), 'cay_thu_muc': W if co_cay else None, 'mac_dinh': 'cay' if co_cay else 'gateway'})
 
+
+# Phiếu 11.15: gateway là đường vào bắt buộc; tool lẻ chỉ mở khi GR2_MO_TOOL_LE=1 (gỡ lỗi)
+TOOL_CONG_KHAI = {'gateway_truy_vet', 'du_lieu_giao_dien', 'phien_ban'}
+if os.environ.get('GR2_MO_TOOL_LE') != '1':
+    for _t in [x.name for x in mcp._tool_manager.list_tools()]:
+        if _t not in TOOL_CONG_KHAI: mcp.remove_tool(_t)
 
 if __name__ == '__main__':
     mcp.run()

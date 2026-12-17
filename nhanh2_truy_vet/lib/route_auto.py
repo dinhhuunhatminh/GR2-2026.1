@@ -8,6 +8,7 @@ import json, os, re, sys
 
 SKIP = {'node_modules', '.git', 'vendor', 'external', 'third_party', 'venv', '.venv', 'env', '__pycache__', 'dist', 'build', 'target', 'test', 'tests',
         '__tests__', 'spec', 'docs', 'doc', 'examples', 'example', 'static', 'assets', 'migrations', '.next', 'bower_components', 'site-packages', '.idea', '.vscode'}
+SKIP |= {'seeds', 'fixtures', '__fixtures__', '__mocks__', 'mocks', 'samples', 'sample', 'testdata', 'benchmark', 'benchmarks', 'e2e', 'cypress'}   # 11.11: thư mục mã mẫu/dữ liệu thử (Claude đặt theo quy ước phổ biến; 'seeds' lộ ra từ vulnerable-node)
 EXT = {'js': ('.js', '.mjs', '.cjs', '.ts', '.jsx', '.tsx'), 'py': ('.py',), 'php': ('.php',), 'java': ('.java',), 'go': ('.go',)}
 MAXFILE = 600_000
 

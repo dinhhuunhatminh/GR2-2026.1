@@ -28,11 +28,12 @@ TRUONG_BAT_BUOC = ('net', 'host', 'mang', 'kieu', 'zap', 'container')
 def kiem_ho_so(d):
     """Trả danh sách lỗi (rỗng = hợp lệ)."""
     e = [f'thiếu trường "{k}"' for k in TRUONG_BAT_BUOC if k not in d]
-    if d.get('kieu') not in ('cookie', 'bearer'): e.append('"kieu" phải là cookie hoặc bearer')
+    if d.get('kieu') not in ('cookie', 'bearer', 'khong'): e.append('"kieu" phải là cookie, bearer hoặc khong (app không đăng nhập)')
     if d.get('zap') not in ('web', 'api'): e.append('"zap" phải là web hoặc api')
     if not isinstance(d.get('urls', []), list): e.append('"urls" phải là danh sách')
     dn = d.get('dang_nhap')
-    if dn is None: e.append('thiếu "dang_nhap"')
+    if d.get('kieu') == 'khong' and dn is None: pass          # phiếu 11.2 (A2): app không đăng nhập
+    elif dn is None: e.append('thiếu "dang_nhap"')
     else:
         if not isinstance(dn.get('buoc'), list) or not dn['buoc']: e.append('"dang_nhap.buoc" phải là danh sách khác rỗng')
         for i, b in enumerate(dn.get('buoc') or []):
@@ -42,6 +43,9 @@ def kiem_ho_so(d):
         elif dn.get('kiem') and not str(dn['kiem'].get('path', '')).startswith('/'): e.append('"kiem.path" phải bắt đầu bằng "/"')
         if d.get('kieu') == 'bearer' and not any(b.get('lay_token') for b in dn.get('buoc') or []): e.append('kieu=bearer cần một bước có "lay_token" (tên trường JSON chứa token)')
     return e
+
+
+_TEN_THEO_TEP = {}
 
 
 def nap_cau_hinh():
@@ -59,18 +63,20 @@ def nap_cau_hinh():
             d = json.load(open(p, encoding='utf-8')); ten = d.get('ten') or f[:-5]
             er = kiem_ho_so(d)
             if er: LOI_NAP[f] = er; _CAU_HINH.pop(ten, None); continue
-            LOI_NAP.pop(f, None); _CAU_HINH[ten] = d
+            LOI_NAP.pop(f, None); _CAU_HINH[ten] = d; _TEN_THEO_TEP[p] = ten
         except Exception as ex:
             LOI_NAP[f] = ['không đọc được JSON: ' + str(ex)[:120]]
     for p in [x for x in _DA_NAP if x not in con]:
         _DA_NAP.pop(p, None)
+        t = _TEN_THEO_TEP.pop(p, None)                           # 16/12 (lỗi lộ ở phiếu 11.3): tệp hồ sơ bị xóa/đổi tên → gỡ khỏi bộ nhớ (trước: còn dùng tới khi khởi động lại)
+        if t and t not in _TEN_THEO_TEP.values(): _CAU_HINH.pop(t, None)
 
 
 class _HoSo(dict):
     """HOSO = bản dựng sẵn + tệp cấu hình ngoài (tệp thắng). Nạp lúc truy cập."""
     def _hop(self):
         nap_cau_hinh(); m = dict(_HOSO_DUNG_SAN)
-        for k, v in _CAU_HINH.items(): m[k] = {x: y for x, y in v.items() if x in TRUONG_BAT_BUOC + ('loai_tru_zap',)}
+        for k, v in _CAU_HINH.items(): m[k] = {x: y for x, y in v.items() if x in TRUONG_BAT_BUOC + ('loai_tru_zap', 'agent_soan', 'tu_sinh')}   # 11.12b: giữ cờ ai soạn hồ sơ
         return m
     def get(self, k, d=None): return self._hop().get(k, d)
     def __getitem__(self, k): return self._hop()[k]
@@ -200,6 +206,8 @@ def _dvna(host):
 def _dang_nhap_cau_hinh(cfg, host):
     """Đăng nhập theo khai báo trong tệp cấu hình (xem ho_so_ung_dung/_mau.json). Chỉ gọi đường dẫn tương đối của host đã được kiểm danh sách cho phép.
     Chuỗi {r} {u} {mk} {email} trong giá trị được thay bằng giá trị ngẫu nhiên sinh lúc chạy (không ghi ra đâu)."""
+    if cfg.get('kieu') == 'khong':                            # phiếu 11.2 (A2): không đăng nhập → cookie đánh dấu vô hại (lệnh quét không đổi)
+        return 'gr2_khong_dang_nhap=1', '(không đăng nhập)'
     dn = cfg['dang_nhap']; ten = cfg.get('ten', '?'); op, jar = _opener(); r = secrets.token_hex(3); u = 'vsecops' + r; mk = _mk(8)
     ctx = {'r': r, 'u': u, 'mk': mk, 'email': f'{u}@example.com'}
     sub = lambda x: re.sub(r'\{(r|u|mk|email)\}', lambda m: ctx[m.group(1)], x) if isinstance(x, str) else x

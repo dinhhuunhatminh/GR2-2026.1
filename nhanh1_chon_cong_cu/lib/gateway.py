@@ -105,6 +105,20 @@ def xay_luot(kq, ts, chon_thu, luot_so, truoc=None):
     goc = {'chon': chon, 'khong_kha_thi': not kq['kha_thi'], 'tong': tong}
     nr = kq.get('nap_repo') or {}
     buoc.append({'id': 'G0', 'trang_thai': 'xong', 'tom_tat': f"ngân sách {so(ns)} giây; môi trường chạy thử: {'có' if dv['dau_vao'].get('moi_truong_chay') else ('không' if dv['dau_vao'].get('moi_truong_chay') is False else 'chưa rõ (coi như không)')}; mức nhiễu {kq.get('muc_nhieu')}", 'chips': []})
+    # 11.5 (S1): nguồn của ngân sách — người dùng nói con số, hay agent chọn theo ủy quyền; thiếu nguồn → hỏi (C)
+    nguon = ts.get('nguon_ngan_sach')
+    if nguon is None and truoc and truoc['tham_so'].get('ngan_sach_giay') == ts.get('ngan_sach_giay'): nguon = truoc['tham_so'].get('nguon_ngan_sach')
+    ts['nguon_ngan_sach'] = nguon
+    if nguon == 'nguoi_dung': buoc[-1]['tom_tat'] += '; nguồn: người dùng nói con số'
+    elif nguon == 'uy_quyen':
+        buoc[-1]['trang_thai'] = 'canh_bao'; buoc[-1]['tom_tat'] += '; nguồn: agent chọn theo ủy quyền'
+        buoc[-1]['chips'].append(_chip('ngân sách', 'canh_bao', 'agent chọn con số theo ủy quyền của người dùng; người dùng chưa nói con số (Human-decision được ủy quyền)'))
+    else:
+        buoc[-1]['trang_thai'] = 'cho'; buoc[-1]['tom_tat'] += '; nguồn: chưa rõ'
+        hoi.append({'id': 'ngan_sach', 'noi_dung': f"Ngân sách {so(ns)} giây chưa rõ do ai đặt" + (f' (nguon_ngan_sach="{nguon}" không hợp lệ: chỉ nhận nguoi_dung hoặc uy_quyen)' if nguon else '')
+                    + '. Ngân sách là quyết định của người dùng (thời gian CI chấp nhận được). Kết quả dưới đây chỉ để tham khảo.',
+                    'lua_chon': ['(a) người dùng nói con số → gọi lại với ngan_sach_giay=<số người dùng nói>, nguon_ngan_sach="nguoi_dung"',
+                                 '(b) người dùng nói rõ để agent tự chọn → nguon_ngan_sach="uy_quyen" (gateway ghi ⚠️ ủy quyền)']})
     nn = ', '.join(f"{L} {round(kb) if kb is not None else '?'} KB" for L, kb in (dv['dau_vao'].get('ngon_ngu') or {}).items()) or 'không rõ'
     tep = dv['dau_vao'].get('tep') or {}
     tep_s = ', '.join(f'{k} {v}' for k, v in tep.items() if k != 'lockfile' and v) or 'không có'
@@ -129,17 +143,33 @@ def xay_luot(kq, ts, chon_thu, luot_so, truoc=None):
             if ts.get('cho_phep_quet_dong') is True: chips3.append(_chip(t, 'xong', 'người dùng cho phép quét động, app đang chạy'))
             else: chips3.append(_chip(t, 'cho', 'cần xác nhận app đang chạy và cho phép quét động'))
             continue
-        if t in KN['can_image'] and not ts.get('ten_image'): chips3.append(_chip(t, 'cho', KN['can_image'][t])); continue
-        chips3.append(_chip(t, 'xong', ly + (f"; image: {', '.join(ts['ten_image'])}" if t in KN['can_image'] and ts.get('ten_image') else '')))
+        if t in KN['can_image'] and not ts.get('ten_image'):
+            if 'image' in (ts.get('da_xem') or []):                   # 11.6: người dùng đã bỏ quét image → không còn ❓
+                if t == 'grype': chips3.append(_chip(t, 'xong', ly + '; chỉ quét lockfile (bạn bỏ quét image)'))
+                else: chips3.append(_chip(t, 'bo', 'bạn bỏ quét image: không chạy'))
+            else: chips3.append(_chip(t, 'cho', KN['can_image'][t]))
+            continue
+        chips3.append(_chip(t, 'xong', ly + (f"; image: {', '.join(ts['ten_image'])}" + ((' (có sẵn trên máy)' if (ts.get('_build') or {}).get('san_co') else ' (gateway build từ Dockerfile)') if (ts.get('_build') or {}).get('tt') == 'xong' else '') if t in KN['can_image'] and ts.get('ten_image') else '')))
     for c in chips3:
         if c['ten'] in user['bat_buoc']: _phu_chong(c, user)
     if dong_chon and ts.get('cho_phep_quet_dong') is None and 'quet_dong' not in (ts.get('da_xem') or []):
         hoi.append({'id': 'quet_dong', 'noi_dung': f"Quét động ({', '.join(dong_chon)}) cần app đang chạy và sự cho phép của bạn. App đã chạy và bạn cho phép quét động không?",
                     'lua_chon': ['(a) cho phép → cho_phep_quet_dong=true', f"(b) không → cho_phep_quet_dong=false (bỏ {', '.join(dong_chon)} và chọn lại)"]})
     can_im = [t for t in chon if t in KN['can_image'] and kha_nang(t)[0] == 'tinh']
+    bi = ts.get('_build') or {}                                      # phiếu 11.18: build image ở nền
     if can_im and not ts.get('ten_image') and 'image' not in (ts.get('da_xem') or []):
-        hoi.append({'id': 'image', 'noi_dung': f"{', '.join(can_im)} cần tên container image đã build để quét pha RELEASE.",
-                    'lua_chon': ['(a) cho tên image → ten_image=["<tên>:<tag>"]', '(b) bỏ quét image → da_xem=["image"] (grype vẫn quét lockfile; dockle không chạy)']})
+        if bi.get('tt') == 'dang_chay':
+            hoi.append({'id': 'image_dang_build', 'noi_dung': f"Gateway đang build image {bi.get('ten')} từ Dockerfile của repo ({so(bi.get('giay', 0))} giây; log: build_image.log trong thư mục trace). Gọi lại gateway với cùng tham số để xem tiến độ.",
+                        'lua_chon': ['gọi lại sau khoảng 30 giây, giữ build_image=true']})
+        else:
+            lc = ['(a) cho tên image → ten_image=["<tên>:<tag>"]', '(b) bỏ quét image → da_xem=["image"] (grype vẫn quét lockfile; dockle không chạy)']
+            nd = f"{', '.join(can_im)} cần tên container image đã build để quét pha RELEASE."
+            if bi.get('tt') == 'loi':
+                nd = f"Build image {bi.get('ten')} lỗi: {(bi.get('cuoi') or '')[-300:]}"
+                lc.append(f"(c) build lại → giữ build_image=true, da_xem=[..., \"build_lai:{bi.get('lan', 0)}\"]")
+            elif ts.get('_co_dockerfile'):
+                lc.append('(c) build từ Dockerfile của repo → build_image=true (gateway build ở nền, tên gr2/<tên repo>:<commit>)')
+            hoi.append({'id': 'image', 'noi_dung': nd, 'lua_chon': lc})
     n_cho3 = sum(1 for c in chips3 if c['trang_thai'] == 'cho')
     buoc.append({'id': 'G3', 'trang_thai': 'cho' if n_cho3 else 'xong',
                  'tom_tat': f"{len(chon)} công cụ được chọn: {sum(1 for c in chips3 if c['trang_thai'] in ('xong', 'bat_buoc'))} chạy được, {n_cho3} chờ trả lời, {len(khong_chay)} Nhánh 2 chưa chạy được", 'chips': chips3})
@@ -185,7 +215,7 @@ def xay_luot(kq, ts, chon_thu, luot_so, truoc=None):
     # --- G5: quyết định ---
     if not kq['kha_thi'] or not chon: qd = 'D'
     elif hoi: qd = 'C'
-    elif khong_chay or any(c['trang_thai'] == 'cho' for c in chips3): qd = 'B'
+    elif khong_chay or any(c['trang_thai'] in ('cho', 'bo') for c in chips3): qd = 'B'   # 11.6: công cụ ⏭️ ở G3 không chạy → không báo A
     else: qd = 'A'
     buoc.append({'id': 'G5', 'trang_thai': {'A': 'xong', 'B': 'canh_bao', 'C': 'cho', 'D': 'loi'}[qd],
                  'tom_tat': QUYET_DINH[qd] + (f' ({len(hoi)} câu hỏi)' if hoi else ''), 'chips': []})
@@ -199,7 +229,7 @@ def _su_kien(ts, truoc, luot_so):
     for t in sorted(set(a.get('cam') or []) - set(b.get('cam') or [])): ev.append({'luot': luot_so, 'loai': 'khoi_phuc', 'cong_cu': t, 'mo_ta': f'người dùng khôi phục {t}'})
     for t in sorted(set(b.get('bat_buoc') or []) - set(a.get('bat_buoc') or [])): ev.append({'luot': luot_so, 'loai': 'bat_buoc', 'cong_cu': t, 'mo_ta': f'người dùng bắt buộc {t}'})
     for t in sorted(set(a.get('bat_buoc') or []) - set(b.get('bat_buoc') or [])): ev.append({'luot': luot_so, 'loai': 'bo_bat_buoc', 'cong_cu': t, 'mo_ta': f'người dùng bỏ yêu cầu bắt buộc {t}'})
-    for k, ten in (('ngan_sach_giay', 'ngân sách'), ('ten_image', 'tên image'), ('cho_phep_quet_dong', 'cho phép quét động'), ('zap_gioi_han_giay', 'giới hạn thời gian ZAP'), ('muc_nhieu', 'mức nhiễu')):
+    for k, ten in (('ngan_sach_giay', 'ngân sách'), ('nguon_ngan_sach', 'nguồn ngân sách'), ('ten_image', 'tên image'), ('build_image', 'build image'), ('cho_phep_quet_dong', 'cho phép quét động'), ('zap_gioi_han_giay', 'giới hạn thời gian ZAP'), ('muc_nhieu', 'mức nhiễu')):
         if a.get(k) != b.get(k): ev.append({'luot': luot_so, 'loai': 'doi_tham_so', 'mo_ta': f'{ten}: {gia_tri(k, a.get(k))} → {gia_tri(k, b.get(k))}'})
     for x in sorted(set(b.get('da_xem') or []) - set(a.get('da_xem') or [])): ev.append({'luot': luot_so, 'loai': 'da_xem', 'mo_ta': f'người dùng giữ nguyên ở câu hỏi {x}'})
     if not ev: ev.append({'luot': luot_so, 'loai': 'chay_lai', 'mo_ta': 'chạy lại, không đổi tham số'})

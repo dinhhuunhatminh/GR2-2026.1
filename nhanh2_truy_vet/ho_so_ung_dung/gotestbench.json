@@ -1,0 +1,22 @@
+{
+ "kieu": "khong",
+ "loai_tru_zap": ".*/(os\\.WriteFile|os\\.Create)/.*",
+ "ten": "gotestbench",
+ "urls": [
+  "/cmdInjection/exec.Command/query/unsafe?input=echo",
+  "/cmdInjection/exec.CommandContext/query/unsafe?input=echo",
+  "/sqlInjection/sqlite3.exec/query/unsafe?input=1",
+  "/pathTraversal/os.ReadFile/query/unsafe?input=README.md",
+  "/pathTraversal/os.Open/query/unsafe?input=README.md",
+  "/ssrf/http/query/unsafe?input=http://example.com",
+  "/unvalidatedRedirect/http.Redirect/query/unsafe?input=http://example.com",
+  "/xss/reflectedXss/query/unsafe?input=abc"
+ ],
+ "zap": "web",
+ "net": "http://agent_gotestbench_1:8080",
+ "mang": "agent_default",
+ "container": "agent_gotestbench_1",
+ "host": "http://localhost:18080",
+ "_ghi_chu": "Agent soạn (phiếu 11.3), gateway đã kiểm lược đồ, địa chỉ, đăng nhập thử.",
+ "agent_soan": true
+}

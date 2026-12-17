@@ -10,6 +10,13 @@ import json, os, re, subprocess, time
 
 import luong as LG
 import truy_vet_dong as TVD
+import route_chuoi as RCH
+import tu_sinh_ung_dung as TSU
+import soan_agent as SA
+
+
+class _Dung(Exception):
+    """Phiếu 11.3: dừng bước tự soạn ở lượt này (chờ agent soạn / người duyệt), không phải lỗi."""
 
 D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
 MAU_VIEW = os.path.join(D, 'gateway2_view_mau.html')
@@ -126,7 +133,10 @@ def nhan_biet(repo, ung_dung, HOSO):
     tc_fw = 'chắc' if any(k != 'php' for k in kh) else ('suy đoán' if kh else 'suy đoán')
     spa = sorted(x for x in npm if x in SPA)
     hs = HOSO.get(ung_dung) if ung_dung else None
-    if hs: kieu, nguon_kieu, tc_kieu = hs['zap'], f'hồ sơ quét động "{ung_dung}" (người cấu hình) ghi zap={hs["zap"]}', 'chắc'
+    if hs:                                                                   # 11.12 (H1): ghi đúng ai soạn hồ sơ
+        ai_soan, tc_kieu = (('agent soạn, gateway đã kiểm lược đồ/đăng nhập', 'suy đoán') if hs.get('agent_soan') else
+                            ('gateway tự soạn theo quy tắc', 'suy đoán') if hs.get('tu_sinh') else ('người cấu hình', 'chắc'))
+        kieu, nguon_kieu = hs['zap'], f'hồ sơ quét động "{ung_dung}" ({ai_soan}) ghi zap={hs["zap"]}'
     elif openapi and mau_html == 0 and lc != 'php': kieu, nguon_kieu, tc_kieu = 'api', 'có đặc tả OpenAPI và không có tệp mẫu giao diện', 'suy đoán'
     else: kieu, nguon_kieu, tc_kieu = 'web', ('có tệp mẫu giao diện' if mau_html else 'mặc định web (không thấy dấu hiệu API thuần)'), 'suy đoán'
     ho_tro = [k for k in kh if k in ROUTE_HO_TRO] + (['openapi'] if openapi else [])
@@ -234,6 +244,39 @@ def doc_nhanh1(p):
             'repo': tr.get('repo')}
 
 
+def _dong_bo_sung(F, W, repo, KQ, RM, KD, so_route, ten, nds, yeu, so_an, ev, da_xem, s5):
+    """11.2 + 11.3: tính truy_vet_dong với mục route bổ sung (theo chuỗi; agent soạn đã kiểm, lưu ho_so_ung_dung/route_bo_sung/<tên>.json để dùng lại).
+    Còn phát hiện động có họ chưa nối về mã → yêu cầu agent soạn route bổ sung (tối đa 2 lần mỗi thư mục làm việc)."""
+    s5['da_xet_agent'] = True
+    try:
+        d0 = TVD.chay(KQ, RM if so_route else None)
+        rc = RCH.chay(repo, d0['khong_khop_route'], os.path.join(W, 'route_theo_chuoi.json')) if d0['khong_khop_route'] else None
+        pab = os.path.join(F['THU_MUC_HO_SO'], 'route_bo_sung', f'{ten}.json')
+        ag = json.load(open(pab, encoding='utf-8')) if os.path.isfile(pab) else []
+        if 'route_bo_sung' in nds:
+            v = nds['route_bo_sung']; v = json.loads(v) if isinstance(v, str) else v
+            hop, loai = SA.kiem_route_bo_sung(v, repo)
+            if hop:
+                da = {(m['route'], m['file'], m['line_start'], m['line_end']) for m in ag}
+                ag += [m for m in hop if (m['route'], m['file'], m['line_start'], m['line_end']) not in da]
+                os.makedirs(os.path.dirname(pab), exist_ok=True); json.dump(ag, open(pab, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+                so_an.append(SA.ghi_nguon('route_bo_sung', v, f'{len(hop)}/{len(v) if isinstance(v, list) else 0} mục đạt (tệp có thật, dòng hợp lệ, có đoạn route/tên hàm trong khoảng dòng)', SA.MODE['route_bo_sung'], pab))
+            s5['route_agent'] = {'lan': (s5.get('route_agent') or {}).get('lan', 0) + 1, 'nhan': len(v) if isinstance(v, list) else 0, 'hop_le': len(hop), 'loai': loai[:10]}
+            ev.append(f"route bổ sung agent soạn: {len(hop)} mục đạt, {len(loai)} mục bị loại")
+        if ag: ev.append(f'dùng {len(ag)} mục route bổ sung agent soạn (đã kiểm) từ {os.path.basename(pab)}') if 'route_bo_sung' not in nds else None
+        d = TVD.chay(KQ, RM if so_route else None, KD, muc_bo_sung=(rc['muc_route'] if rc else []) + ag, d2_theo_url=True)
+        s5['dong'] = d['tom_tat']; s5['route_chuoi'] = rc['tom_tat'] if rc else None
+        da_noi = {x['dong'] for x in d['D1']}
+        con = [x for x in d['khong_khop_route'] if x['dong'] not in da_noi or not any(y['dong'] == x['dong'] and y.get('agent_soan') for y in d['D1'])]
+        con = [x for x in con if not any(m['route'] == x['url'] for m in ag)]
+        s5['con_chua_agent'] = len({x['url'] for x in con})
+        if con and 'soan:route_bo_sung' not in da_xem and (s5.get('route_agent') or {}).get('lan', 0) < 2:
+            goi = [{'url': m['route'], 'file': m['file'], 'dong': f"{m['line_start']}-{m['line_end']}", 'doan': m.get('doan_khop')} for m in (rc['muc_route'] if rc else [])]
+            yeu.append(SA.yc_route(ten, con, goi_y_chuoi=goi, loai_truoc=(s5.get('route_agent') or {}).get('loai')))
+    except Exception as e:
+        s5['loi_dong'] = f'{type(e).__name__}: {str(e)[:160]}'
+
+
 # ---------------- tiện ích job ----------------
 def _job(F, jid):
     return F['JOBS'].get(jid) if jid else None
@@ -330,7 +373,7 @@ def _mo_ta_tl(x):
     return f"bên gọi yêu cầu: {x['tham_so']}={gt}"
 
 
-GIU_TRA_LOI = ('trace_nhanh1', 'ung_dung', 'cho_phep_quet_dong', 'quet_zap_sau', 'zap_gioi_han_giay', 'bat_app', 'compose_file', 'openapi_spec', 'cho_phep_chuan_bi', 'zap_ajax')
+GIU_TRA_LOI = ('trace_nhanh1', 'ung_dung', 'cho_phep_quet_dong', 'quet_zap_sau', 'zap_gioi_han_giay', 'bat_app', 'compose_file', 'openapi_spec', 'cho_phep_chuan_bi', 'zap_ajax', 'ho_so_tu_sinh')  # noi_dung_soan KHÔNG giữ (một lần)
 
 
 def giu_tra_loi(ts, truoc):
@@ -391,6 +434,8 @@ def chay(F, ts, luot_so, truoc):
         for sau in ('G5', 'G6'):
             if x < sau: st[sau] = {}
     buoc, hoi, ev = [], [], []
+    yeu, so_an = [], []                                   # 11.3: yêu cầu soạn cho agent; nguồn gốc các mục agent soạn ở lượt này
+    nds = ts.get('noi_dung_soan') or {}
     tl = cau_tra_loi(ts, truoc)
     ev += [_mo_ta_tl(x) for x in tl]
     da_xem = set(ts.get('da_xem') or [])
@@ -516,7 +561,8 @@ def chay(F, ts, luot_so, truoc):
             s3.pop('chay_lai_job'); ev.append('chạy lại xong: ' + ', '.join(f"{i} {(kq.get(i) or {}).get('trang_thai')}" for i in s3['chay_lai_ids']))
         else: s3['chay_lai_tien_do'] = round(time.time() - s3['chay_lai_bat_dau'])
     st['G3'] = s3
-    ds = ', '.join(cc_tinh) if cc_tinh else 'bộ mặc định của chay_quet_tinh'
+    _cc_ds = [t for t in (cc_tinh or []) if not (t == 'dockle' and not s3.get('images'))]   # 11.12 (H4): dockle không có bước nào khi không có image
+    ds = (', '.join(_cc_ds) + (' (dockle bỏ: không có image)' if len(_cc_ds) < len(cc_tinh or []) else '')) if cc_tinh else 'bộ mặc định của chay_quet_tinh'
     if s3.get('tt') == 'xong':
         ch = [(_chip(x['id'], 'bo', 'không áp dụng: CodeQL báo không có mã ngôn ngữ này để xử lý (chắc, theo thông điệp của CodeQL)') if codeql_khong_co_ma(Q, x['id'])
                else _chip(x['id'], 'bo', 'không áp dụng: osv-scanner báo không có tệp phụ thuộc (lockfile/manifest) để quét (chắc, theo thông điệp của osv-scanner)') if osv_khong_co_goi(x)
@@ -542,8 +588,29 @@ def chay(F, ts, luot_so, truoc):
     them_zap = ts.get('quet_zap_sau') is True and 'zap' not in chon_dong
     if them_zap: chon_dong.append('zap')
     chips4 = []
+    # 11.5 (S2): agent gửi ho_so/compose khi đã có hồ sơ → báo bỏ qua; thay được nếu hồ sơ cũ do agent soạn VÀ có lam_lai=["G4"]
+    if hs and isinstance(nds, dict) and ('ho_so' in nds or 'compose' in nds):
+        p_cu = os.path.join(F['THU_MUC_HO_SO'], f'{ung}.json')
+        la_agent = bool(hs.get('agent_soan')) and os.path.isfile(p_cu)
+        if 'ho_so' in nds and la_agent and 'G4' in lam_lai:
+            p_doi = os.path.join(F['THU_MUC_HO_SO'], f"_cu_{ung}_{time.strftime('%Y%m%d_%H%M%S')}.json")
+            os.replace(p_cu, p_doi); ev.append(f'thay hồ sơ agent soạn: bản cũ → {os.path.basename(p_doi)}')
+            hs = HOSO.get(ung)
+            cf_truoc = (((truoc or {}).get('trang_thai_buoc') or {}).get('G4') or {}).get('tu_sinh', {}).get('compose')
+            if not hs:
+                s4 = st['G4'] = {'tu_sinh': {'nguon': 'agent', **({'compose': cf_truoc, 'mo_ta_compose': 'compose agent soạn ở lượt trước (giữ khi thay hồ sơ)'} if cf_truoc and os.path.isfile(cf_truoc) else {})}}
+        else:
+            ly = ('hồ sơ hiện có KHÔNG do agent soạn (viết tay) → agent không được thay' if not la_agent
+                  else 'muốn thay hồ sơ agent soạn: gọi lại với CÙNG noi_dung_soan và lam_lai=["G4"]')
+            for k in ('ho_so', 'compose'):
+                if k in nds:
+                    so_an.append({'id': k, 'nguon': 'agent', 'trang_thai': 'bo_qua', 'mode': '(không dùng)', 'sha256': SA.sha(nds[k]),
+                                  'ly_do': f'đã có hồ sơ ho_so_ung_dung/{ung}.json nên nội dung gửi lượt này KHÔNG được dùng; ' + ly})
+            chips4.append(_chip('nội dung agent gửi', 'canh_bao', f'không dùng (đã có hồ sơ {ung}.json); ' + ly)); ev.append('bỏ qua nội dung agent gửi lại: ' + ly)
     tu_choi_dong = ts.get('cho_phep_quet_dong') is False or (ts.get('cho_phep_quet_dong') is None and n1 and n1.get('cho_phep_quet_dong') is False)
-    if n1 and 'zap' not in n1['chon'] and n1['zap_bi_loai_ngan_sach'] and ts.get('quet_zap_sau') is None and 'zap_sau' not in da_xem and not s4.get('job') and not tu_choi_dong:
+    _co_the_tu_sinh = bool(TSU.compose_cua_repo(repo) or ts.get('compose_file') or os.path.isfile(os.path.join(repo, 'Dockerfile')))
+    _khong_dong_duoc = not hs and (ts.get('ho_so_tu_sinh') is False or 'ho_so_tu_sinh' in da_xem or not _co_the_tu_sinh)   # 11.2: không hỏi ZAP khi chắc chắn không quét động được
+    if n1 and 'zap' not in n1['chon'] and n1['zap_bi_loai_ngan_sach'] and ts.get('quet_zap_sau') is None and 'zap_sau' not in da_xem and not s4.get('job') and not tu_choi_dong and not _khong_dong_duoc:
         hoi.append({'id': 'zap_sau', 'noi_dung': 'Nhánh 1 đã loại ZAP vì vượt ngân sách CI. Có chạy ZAP thành một lượt quét sâu riêng, ngoài ngân sách không? (mặc định: không)',
                     'lua_chon': ['(a) có → quet_zap_sau=true', '(b) không → quet_zap_sau=false']})
     if ts.get('quet_zap_sau') is False: chips4.append(_chip('zap', 'bo', 'bạn chọn không chạy lượt quét sâu ZAP'))
@@ -558,9 +625,134 @@ def chay(F, ts, luot_so, truoc):
             spec = os.path.join(W, 'openapi_tu_yaml.json'); chips4.append(_chip('OpenAPI', 'xong', f"tự chuyển {nb['openapi_yaml'][0]} (YAML) sang JSON cho ZAP api-scan"))
         else:
             chon_dong.remove('zap'); chips4.append(_chip('zap', 'canh_bao', f"app API nhưng không có OpenAPI dạng JSON (có: {', '.join(nb['openapi']) or 'không'}); bỏ ZAP lượt này" + _hq('phát hiện của ZAP', 'nuclei, docker_bench, quét tĩnh và mọi loại truy vết từ chúng')))
+    # 11.2 (A3, A4): chưa có hồ sơ → (hỏi) tự soạn compose nếu cần, bật app, đọc container, soạn hồ sơ KHÔNG ĐĂNG NHẬP, ghi ho_so_ung_dung/<tên>.json
+    tsh = s4.get('tu_sinh') or {}
+    dung_agent = ('ho_so' in nds or 'compose' in nds or tsh.get('nguon') == 'agent') and not hs
+    if not hs and chon_dong and cho_phep is not False and dk and (_co_the_tu_sinh or dung_agent) and not s4.get('job') and s4.get('tt') not in ('xong', 'loi'):
+        ten_tu = TSU.chuan_ten(ung) if ung else TSU.ten_app(repo)      # bên gọi nêu tên app thì dùng tên đó
+        cf_san = ts.get('compose_file') or TSU.compose_cua_repo(repo)
+        if ts.get('ho_so_tu_sinh') is None and 'ho_so_tu_sinh' not in da_xem and not dung_agent:
+            hoi.append({'id': 'ho_so_tu_sinh', 'noi_dung': f"Chưa có hồ sơ quét động cho \"{ten_tu}\". Ba cách: agent (bên gọi tool) đọc mã và soạn" + ('' if cf_san else ' compose +') + " hồ sơ, gateway kiểm rồi dùng (phiếu 11.3); "
+                        + "hoặc gateway tự đoán theo quy tắc (" + (f"bật app bằng {os.path.basename(cf_san)} của repo" if cf_san else "compose từ Dockerfile + README") + ", hồ sơ KHÔNG ĐĂNG NHẬP, URL từ route map; phiếu 11.2); hoặc bỏ quét động. "
+                        f"Hồ sơ ghi vào ho_so_ung_dung/{ten_tu}.json, dùng ngay, không cần khởi động lại MCP.",
+                        'lua_chon': ['(a) agent soạn: gửi noi_dung_soan theo "yeu_cau_soan" (đăng nhập được, URL lấy từ mã)', '(b) gateway tự đoán → ho_so_tu_sinh=true',
+                                     '(c) không → ho_so_tu_sinh=false (bỏ quét động, hoặc tự viết hồ sơ theo _mau.json rồi lam_lai=["G4"])']})
+            if 'soan:ho_so' not in da_xem: yeu.append(SA.yc_ho_so(ten_tu, repo, chua_bat=True))   # 11.4 (S-b): app chưa bật
+            if not cf_san and 'soan:compose' not in da_xem: yeu.append(SA.yc_compose(repo, W))
+        if cho_phep is None and not any(h['id'] == 'quet_dong' for h in hoi):
+            hoi.append({'id': 'quet_dong', 'noi_dung': f"Quét động ({', '.join(chon_dong)}) gửi yêu cầu dò tới app của repo này chạy cục bộ (mức dò). Bạn cho phép không?",
+                        'lua_chon': ['(a) cho phép → cho_phep_quet_dong=true', '(b) không → cho_phep_quet_dong=false (không có L1, D1, D2)']})
+        elif (ts.get('ho_so_tu_sinh') or dung_agent) and cho_phep:
+            try:
+                if dung_agent: tsh['nguon'] = 'agent'
+                if not tsh.get('compose'):
+                    if dung_agent and 'compose' in nds:                    # S1: compose agent soạn → kiểm → ghi
+                        txt = nds['compose'] if isinstance(nds['compose'], str) else json.dumps(nds['compose'])
+                        cdir = os.path.join(W, '_agent'); loi_c, _ = SA.kiem_compose(txt, repo, W, cdir)
+                        if not loi_c:
+                            os.makedirs(cdir, exist_ok=True); cfp = os.path.join(cdir, 'docker-compose.yml'); open(cfp, 'w', encoding='utf-8').write(txt)
+                            ok_c, e_c = SA.compose_config_ok(cfp)
+                            if not ok_c: loi_c = ['docker compose config lỗi: ' + e_c]
+                        if loi_c:
+                            tsh['loi_compose'] = loi_c; ev.append('compose agent soạn bị từ chối: ' + '; '.join(loi_c)[:160])
+                            yeu.append(SA.yc_compose(repo, W, loi_truoc=loi_c)); raise _Dung()
+                        tsh.update(compose=cfp, mo_ta_compose='compose AGENT soạn, đã qua kiểm (phiếu 11.3)'); tsh.pop('loi_compose', None)
+                        so_an.append(SA.ghi_nguon('compose', txt, 'đạt: YAML, cổng 127.0.0.1, không quyền đặc biệt, mount trong repo, compose config', SA.MODE['compose'], cfp)); ev.append('dùng compose agent soạn')
+                    elif cf_san: tsh.update(compose=cf_san, mo_ta_compose='compose ' + ('do bạn đưa' if ts.get('compose_file') else 'có sẵn trong repo'))
+                    elif dung_agent:
+                        if 'soan:compose' not in da_xem: yeu.append(SA.yc_compose(repo, W))
+                        raise _Dung()
+                    else:
+                        cf, mt = TSU.soan_compose(repo, os.path.join(W, '_tu_sinh'))
+                        if not cf: raise RuntimeError('không soạn được compose: ' + mt)
+                        tsh.update(compose=cf, mo_ta_compose='compose tự soạn (suy đoán): ' + mt); ev.append('soạn compose từ Dockerfile')
+                if not tsh.get('job_app'):
+                    tsh['job_app'] = F['chay_ung_dung'](compose_file=tsh['compose'], hanh_dong='len', xac_nhan=True).get('job_id'); ev.append('bật app (hồ sơ ' + ('agent soạn' if dung_agent else 'tự soạn') + ')')
+                Ja = _cho(F, tsh['job_app'], 60)
+                if Ja is None: raise RuntimeError('mất theo dõi job bật app (máy chủ khởi động lại?): gọi lại với lam_lai=["G4"]')
+                if Ja['trang_thai'] != 'xong': tsh['dang_dung'] = round(time.time() - Ja['bat_dau'])
+                else:
+                    tsh.pop('dang_dung', None)
+                    kq = (Ja.get('ket_qua') or [{}])[0]
+                    if kq.get('trang_thai') != 'ok':
+                        e_up = 'docker compose up lỗi: ' + str(kq.get('stderr_cuoi') or '')[-200:]
+                        if dung_agent and '_agent' in tsh['compose']:          # 11.3 (lỗi lộ 16/12): lỗi lúc chạy của compose agent soạn → gửi lại cho agent sửa
+                            tsh['loi_compose'] = [e_up]; tsh.pop('compose', None); tsh.pop('job_app', None); ev.append('compose agent soạn lỗi khi bật app → yêu cầu soạn lại')
+                            yeu.append(SA.yc_compose(repo, W, loi_truoc=[e_up])); raise _Dung()
+                        raise RuntimeError(e_up)
+                    cts = TSU.container_cua_compose(tsh['compose'])
+                    if not cts: raise RuntimeError('không thấy container nào công bố cổng ra máy trong compose')
+                    if dung_agent:                                          # S2: hồ sơ agent soạn → kiểm → ghi → đăng nhập thử
+                        goi_y = {'container_dang_chay': [{k: c[k] for k in ('ten', 'dich_vu', 'cong_trong', 'cong_may', 'mang')} for c in cts]}
+                        if 'ho_so' not in nds:
+                            if 'soan:ho_so' not in da_xem: yeu.append(SA.yc_ho_so(ten_tu, repo, goi_y=goi_y, loi_truoc=tsh.get('loi_ho_so')))
+                            raise _Dung()
+                        d = nds['ho_so'] if isinstance(nds['ho_so'], dict) else json.loads(nds['ho_so'])
+                        d = {**d, 'ten': ten_tu}
+                        d, dien_h, loi_dien = SA.dien_tu_container(d, cts)            # 11.4 (S-b): điền net/mang/container/host còn trống từ container thật
+                        d.pop('cong_app', None)
+                        try: cp_h = F['QD'].muc_tieu_cho_phep(moi=True)             # 11.4 (S-a): bỏ bộ đệm vì app vừa bật
+                        except TypeError: cp_h = F['QD'].muc_tieu_cho_phep() if hasattr(F['QD'], 'muc_tieu_cho_phep') else set()
+                        except AttributeError: cp_h = set()
+                        loi_h, mode_h = SA.kiem_ho_so(d, F['kiem_ho_so'], cp_h)
+                        loi_h = loi_dien + loi_h
+                        cb_h = SA.canh_bao_gia_tri(d)                                  # 11.4 (S-c): cảnh báo, không chặn
+                        if not loi_h and mode_h == 'Human-approved' and 'duyet:ho_so' not in da_xem:
+                            hoi.append({'id': 'duyet:ho_so', 'noi_dung': f"Hồ sơ agent soạn có mật khẩu/token viết thẳng ({', '.join(SA.mat_khau_viet_thang(d))}). Theo quy tắc, cần người duyệt trước khi dùng (Human-approved).",
+                                        'lua_chon': ['(a) duyệt → gọi lại với CÙNG noi_dung_soan và da_xem=["duyet:ho_so"]', '(b) không → yêu cầu agent soạn lại bằng tài khoản đăng ký ngẫu nhiên ({u} {mk})']})
+                            raise _Dung()
+                        if not loi_h:
+                            song_h = False
+                            for _ in range(6):
+                                song_h, _l = F['QD'].kiem_song(d['host'], giay=10)
+                                if song_h: break
+                            if not song_h: loi_h = [f"app không phản hồi ở {d['host']} (kiểm cổng trong hồ sơ so với container đang chạy)"]
+                        p_h = os.path.join(F['THU_MUC_HO_SO'], f'{ten_tu}.json')
+                        if not loi_h:
+                            if os.path.exists(p_h): loi_h = [f'đã có tệp {p_h}; không ghi đè']
+                            else:
+                                json.dump({**d, '_ghi_chu': 'Agent soạn (phiếu 11.3), gateway đã kiểm lược đồ, địa chỉ, đăng nhập thử.', 'agent_soan': True}, open(p_h, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+                                try: F['lay_xac_thuc'](ten_tu, d['host'])
+                                except Exception as e:
+                                    loi_h = ['đăng nhập thử thất bại: ' + str(e)[:200]]
+                                    try: os.replace(p_h, os.path.join(F['THU_MUC_HO_SO'], f'_loi_{ten_tu}.json'))
+                                    except OSError: pass
+                        if loi_h:
+                            tsh['loi_ho_so'] = loi_h; ev.append('hồ sơ agent soạn bị từ chối: ' + '; '.join(loi_h)[:160])
+                            yeu.append(SA.yc_ho_so(ten_tu, repo, goi_y=goi_y, loi_truoc=loi_h)); raise _Dung()
+                        tsh.update(ho_so=p_h, container=(d['net'].split('//')[-1].split(':')[0]), so_url=len(d.get('urls') or []), mode_ho_so=mode_h); tsh.pop('loi_ho_so', None)
+                        ng_h = SA.ghi_nguon('ho_so', d, 'đạt: lược đồ, host localhost, net là container được phép, app phản hồi, đăng nhập thử', mode_h, p_h)
+                        if dien_h: ng_h['gateway_dien'] = dien_h; ev.append('gateway điền từ container thật: ' + ', '.join(dien_h))
+                        if cb_h: ng_h['canh_bao'] = cb_h; tsh['canh_bao_gia_tri'] = cb_h; ev.append('cảnh báo giá trị mẫu: ' + str(len(cb_h)) + ' tham số')
+                        so_an.append(ng_h); ev.append('ghi hồ sơ agent soạn ' + os.path.basename(p_h))
+                    else:
+                        ct = sorted(cts, key=lambda c: (TSU.chuan_ten(c['dich_vu']) not in ('web', 'app', ten_tu), c['ten']))[0]
+                        hs_tam = 'http://localhost:%s' % ct['cong_may']; song_ts = False
+                        for _ in range(6):
+                            song_ts, _l = F['QD'].kiem_song(hs_tam, giay=10)
+                            if song_ts: break
+                        if not song_ts: raise RuntimeError(f"app không phản hồi ở {hs_tam} sau khi bật (container {ct['ten']}); kiểm cổng/biến môi trường trong {tsh['compose']} rồi lam_lai=[\"G4\"]")
+                        urls = TSU.url_tu_route_map(repo, RM)
+                        tsh['ho_so'] = TSU.ghi_ho_so(F['THU_MUC_HO_SO'], ten_tu, TSU.soan_ho_so(ten_tu, ct, nb['kieu_app'], urls))
+                        tsh.update(container=ct['ten'], so_url=len(urls)); ev.append('ghi hồ sơ tự soạn ' + os.path.basename(tsh['ho_so']))
+                    hs = F['HOSO'].get(ten_tu); ung = ten_tu if hs else ung
+                    if hs: ts['ung_dung'] = ten_tu; ts['_ung_dung_tu_doan'] = 'hồ sơ ' + ('agent soạn (phiếu 11.3)' if dung_agent else 'tự soạn (phiếu 11.2)')
+            except _Dung:
+                pass
+            except Exception as e:
+                tsh['loi'] = f'{type(e).__name__}: {str(e)[:220]}'
+        s4['tu_sinh'] = tsh
+    if tsh.get('compose'): chips4.append(_chip('compose bật app', 'xong', f"{tsh['compose']} — {tsh.get('mo_ta_compose', '')}"))
+    if tsh.get('dang_dung') is not None: chips4.append(_chip('hồ sơ tự soạn: bật app', 'xong', f"đang dựng/bật app {tsh['dang_dung']} giây; gọi lại để đi tiếp"))
+    if tsh.get('ho_so') and tsh.get('nguon') == 'agent': chips4.append(_chip('hồ sơ agent soạn (đã kiểm)', 'xong', f"{tsh['ho_so']} (container {tsh.get('container')}, {tsh.get('so_url')} URL; mode {tsh.get('mode_ho_so')}; đã kiểm lược đồ, địa chỉ, đăng nhập thử)"))   # 11.12 (H3): đã qua kiểm → không ⚠️
+    elif tsh.get('ho_so'): chips4.append(_chip('hồ sơ tự soạn', 'canh_bao', f"{tsh['ho_so']} (container {tsh.get('container')}, {tsh.get('so_url')} URL; KHÔNG ĐĂNG NHẬP, suy đoán)"))
+    for k, ten_k in (('loi_compose', 'compose agent soạn'), ('loi_ho_so', 'hồ sơ agent soạn')):
+        if tsh.get(k): chips4.append(_chip(ten_k + ' bị từ chối', 'canh_bao', '; '.join(tsh[k])[:300] + ' → đã gửi lại yêu cầu soạn kèm lỗi'))
+    if tsh.get('loi'): chips4.append(_chip('hồ sơ tự soạn', 'canh_bao', 'lỗi: ' + tsh['loi']))
     khoa4 = [ung, bool(hs), cho_phep, sorted(chon_dong)]
     if s4.get('tt') == 'bo' and s4.get('khoa') != khoa4:      # 10/12: đầu vào đổi (tên app, cho phép, công cụ) → xét lại quét động
-        s4 = {}; st['G5'] = {}; st['G6'] = {}; ev.append('đầu vào quét động thay đổi → xét lại quét động')
+        s4 = {'tu_sinh': tsh} if tsh else {}; st['G5'] = {}; st['G6'] = {}; ev.append('đầu vào quét động thay đổi → xét lại quét động')
+    cho_tu_sinh = not hs and (any(h['id'] in ('ho_so_tu_sinh', 'duyet:ho_so') for h in hoi) or bool(yeu) or (tsh and not tsh.get('loi') and not tsh.get('ho_so') and (ts.get('ho_so_tu_sinh') or tsh.get('nguon') == 'agent')))
     if s4.get('tt') in ('xong', 'loi', 'bo', 'loi_dang_nhap'): pass
     elif s4.get('job'):
         J = _job(F, s4['job'])
@@ -570,7 +762,9 @@ def chay(F, ts, luot_so, truoc):
             if any(x['id'] in ('kiem_song', 'lay_token') and x['tt'] != 'ok' for x in s4['buoc_ket_qua']): s4['tt'] = 'loi_dang_nhap'
         else: s4['tien_do'] = f"{J['xong']}/{J['tong']}"; s4['da_chay_giay'] = round(time.time() - J['bat_dau'])
     elif not chon_dong: s4 = {'tt': 'bo', 'khoa': khoa4, 'ly_do': 'bộ Nhánh 1 không có công cụ động' if n1 else 'không có công cụ động'}
-    elif not hs: s4 = {'tt': 'bo', 'khoa': khoa4, 'ly_do': f"ứng dụng {ung or '(không nêu)'} chưa có hồ sơ quét động (ho_so_ung_dung/<tên>.json theo _mau.json); không quét động được" + (f"; {ts['_ung_dung_tu_doan']}" if not ung and ts.get('_ung_dung_tu_doan') else '')}
+    elif cho_tu_sinh: pass                                   # 11.2: đang chờ trả lời / đang tự soạn hồ sơ
+    elif not hs and not dk and cho_phep is not False and (_co_the_tu_sinh or dung_agent): pass   # 11.3 (lỗi lộ 16/12): Docker tắt → chờ, không đánh dấu bỏ (trước: kẹt "bỏ" sau khi bật Docker)
+    elif not hs: s4 = {'tt': 'bo', 'khoa': khoa4, 'tu_sinh': tsh, 'ly_do': f"ứng dụng {ung or '(không nêu)'} chưa có hồ sơ quét động (ho_so_ung_dung/<tên>.json theo _mau.json); không quét động được" + (f"; {ts['_ung_dung_tu_doan']}" if not ung and ts.get('_ung_dung_tu_doan') else '')}
     elif cho_phep is False: s4 = {'tt': 'bo', 'khoa': khoa4, 'ly_do': f'bạn không cho phép quét động ({nguon_cp})'}
     elif cho_phep is None:
         hoi.append({'id': 'quet_dong', 'noi_dung': f"Quét động ({', '.join(chon_dong)}) gửi yêu cầu dò tới {hs['host']} (mức dò, trong danh sách cho phép). Bạn cho phép không?",
@@ -637,7 +831,9 @@ def chay(F, ts, luot_so, truoc):
     elif s4.get('tt') == 'bo': g4, tt4 = s4['ly_do'] + _hq('phát hiện động, ' + _tc('L1', 'D1', 'D2', 'L4'), 'phát hiện tĩnh, ' + _tc('L0', 'L2', 'L3')), 'bo'
     elif s4.get('tt') == 'loi': g4, tt4 = 'lỗi: ' + str(s4.get('loi'))[:200], 'loi'
     elif s4.get('job'): g4, tt4 = f"đang chạy {s4.get('tien_do', '0/' + str(s4.get('so_buoc')))} bước, {s4.get('da_chay_giay', 0)} giây; công cụ {', '.join(s4['cong_cu'])}", 'dang_chay'
-    else: g4, tt4 = f"chờ bạn trả lời; công cụ dự kiến: {', '.join(chon_dong) or 'không'}", 'cho'
+    elif tsh.get('dang_dung') is not None and not hoi: g4, tt4 = f"đang dựng/bật app để soạn hồ sơ ({tsh['dang_dung']} giây); công cụ dự kiến: {', '.join(chon_dong)}", 'dang_chay'
+    elif any(y['id'] in ('compose', 'ho_so') for y in yeu) and not hoi: g4, tt4 = f"chờ agent soạn {', '.join(y['id'] for y in yeu if y['id'] in ('compose', 'ho_so'))} (xem yeu_cau_soan); công cụ dự kiến: {', '.join(chon_dong)}", 'cho'
+    else: g4, tt4 = f"chờ bạn trả lời{': ' + ', '.join(h['id'] for h in hoi) if hoi else ''}; công cụ dự kiến: {', '.join(chon_dong) or 'không'}", 'cho'   # 11.12 (H2)
     buoc.append({'id': 'G4', 'trang_thai': tt4, 'tom_tat': g4, 'chips': chips4})
 
     # G5 truy vết (chỉ khi G3 xong và G4 xong/bỏ)
@@ -659,13 +855,26 @@ def chay(F, ts, luot_so, truoc):
         elif k.get('loi'): s5 = {'tt': 'loi', 'loi': k['loi']}
         else:
             s5 = {'tt': 'xong', 'giay': J.get('giay'), 'tong_phat_hien': k['tong_phat_hien'], 'theo_cong_cu': k['theo_cong_cu'], 'so_canh': k['so_canh'], 'canh_bao': k.get('canh_bao'), 'hong': hong_cu}
-            if so_route:
-                d = TVD.chay(KQ, RM, KD); s5['dong'] = d['tom_tat']
+            # 11.2 (B1, B2) + 11.3 (S3): truy_vet_dong với route theo chuỗi + route agent soạn (đã kiểm), D2 theo URL
+            _dong_bo_sung(F, W, repo, KQ, RM, KD, so_route, ung or TSU.ten_app(repo), nds, yeu, so_an, ev, da_xem, s5)
             ev.append('chạy truy vết')
+    elif s5.get('tt') == 'xong' and ('route_bo_sung' in nds or not s5.get('da_xet_agent')):   # 11.3: agent gửi route bổ sung ở lượt sau → tính lại truy vết động + cây
+        co_moi = 'route_bo_sung' in nds
+        _dong_bo_sung(F, W, repo, KQ, RM, KD, s2.get('so_route') or 0, ung or TSU.ten_app(repo), nds, yeu, so_an, ev, da_xem, s5)
+        if co_moi: st['G6'] = {}
     st['G5'] = s5
     if s5.get('tt') == 'xong':
         sc = s5['so_canh']; dg = s5.get('dong') or {}
         ch = [_chip(x, 'canh_bao', x) for x in (s5.get('canh_bao') or [])]
+        if dg.get('D1_agent_canh') or s5.get('route_agent'):
+            ra = s5.get('route_agent') or {}
+            ch.append(_chip('route bổ sung agent soạn', 'xong' if not ra.get('loai') else 'canh_bao', f"D1 qua route agent soạn {dg.get('D1_agent_canh', 0)} cạnh / {dg.get('D1_agent_phat_hien', 0)} phát hiện (AI-analyzed, đã kiểm có trong mã)"
+                              + (f"; lần gửi gần nhất {ra.get('hop_le')}/{ra.get('nhan')} mục đạt" + (', bị loại: ' + '; '.join(str(x['ly_do'])[:80] for x in ra['loai'][:3]) if ra.get('loai') else '') if ra else '')))
+        if dg.get('D1_theo_chuoi_canh') or dg.get('D2_theo_url_canh'):
+            ch.append(_chip('truy vết khi route map thiếu', 'xong', f"{dg.get('khong_khop_route', 0)} phát hiện động có họ không khớp route map → D1 theo chuỗi (suy đoán: đoạn URL tìm thấy dạng chuỗi trong mã) {dg.get('D1_theo_chuoi_canh', 0)} cạnh / {dg.get('D1_theo_chuoi_phat_hien', 0)} phát hiện; D2 theo URL {dg.get('D2_theo_url_cum', 0)} cụm (phiếu 11.2)"))
+        elif dg.get('khong_khop_route'):
+            ch.append(_chip('truy vết khi route map thiếu', 'canh_bao', f"{dg['khong_khop_route']} phát hiện động có họ không khớp route map và không tìm được đoạn URL nào dạng chuỗi trong mã → không nối về mã"))
+        if s5.get('loi_dong'): ch.append(_chip('truy vết động', 'canh_bao', 'lỗi: ' + s5['loi_dong']))
         ch += [_chip(f'tệp hỏng {a}', 'canh_bao', f'{b}; đã chuyển sang quet/_hong/, truy vết chạy không có tệp này') for a, b in (s5.get('hong') or [])]
         buoc.append({'id': 'G5', 'trang_thai': 'canh_bao' if ch else 'xong', 'chips': ch,
                      'tom_tat': f"{s5['tong_phat_hien']} phát hiện; {TEN_CANH['L1']} (L1) {sc.get('L1', 0)}; {TEN_CANH['D2']} (D2) {dg.get('D2_canh', 0)}; {TEN_CANH['D1']} (D1) {dg.get('D1_canh', 0)} cạnh / {dg.get('D1_phat_hien', 0)} phát hiện động; {TEN_CANH['L0']} (L0) {sc.get('L0', 0)}, {TEN_CANH['L2']} (L2) {sc.get('L2', 0)}, {TEN_CANH['L3']} (L3) {sc.get('L3', 0)}, {TEN_CANH['L4']} (L4) {sc.get('L4', 0)}"})
@@ -697,11 +906,13 @@ def chay(F, ts, luot_so, truoc):
 
     for b in buoc: b['ten'] = TEN_BUOC[b['id']]
     if any(b['trang_thai'] == 'loi' for b in buoc if b['id'] in ('G3', 'G5')) : qd = 'D'
-    elif hoi: qd = 'C'
+    elif hoi or yeu: qd = 'C'
     elif any(b['trang_thai'] in ('dang_chay', 'chua') for b in buoc): qd = 'R'
     elif any(b['trang_thai'] in ('bo', 'loi', 'canh_bao') for b in buoc if b['id'] in ('G2', 'G3', 'G4', 'G5')): qd = 'B'
     else: qd = 'A'
-    return {'luot': luot_so, 'luc': time.strftime('%Y-%m-%d %H:%M:%S'), 'tham_so': {k: v for k, v in ts.items()}, 'quyet_dinh': qd, 'cay': buoc, 'cau_hoi': hoi,
+    if so_an: st.setdefault('nguon_agent', []).extend(so_an)
+    return {'luot': luot_so, 'luc': time.strftime('%Y-%m-%d %H:%M:%S'), 'tham_so': {k: (v if k != 'noi_dung_soan' else {i: 'sha256 ' + SA.sha(x) for i, x in (v or {}).items()}) for k, v in ts.items()},
+            'quyet_dinh': qd, 'cay': buoc, 'cau_hoi': hoi, 'yeu_cau_soan': yeu, 'agent_soan_luot_nay': so_an,
             'nhan_biet': nb, 'nhanh1': n1, 'trang_thai_buoc': st, 'cau_tra_loi': tl, 'su_kien': [{'luot': luot_so, 'mo_ta': x} for x in (((['làm lại ' + ', '.join(lam_lai)] if lam_lai else []) + ev) or ['xem lại trạng thái'])],
             'tep': {'route_map': RM, 'quet': Q, 'ket_qua_truy_vet': KQ, 'truy_vet_dong': KD, 'bao_cao': BC},
             'phu_de': f"lượt {luot_so} · quyết định {qd} · {QD_TEN[qd]}"}
@@ -727,6 +938,10 @@ def trinh_bay_md(L, duong_dan_view):
             n.append(f"{i}. {h['noi_dung']}")
             for x in h['lua_chon']: n.append(f'   - {x}')
     else: n.append('Không có.')
+    if L.get('yeu_cau_soan'):
+        n.append(''); n.append('**Yêu cầu soạn cho agent (phiếu 11.3)** — agent đọc mã rồi gửi lại `noi_dung_soan`; gateway kiểm trước khi dùng (chi tiết khuôn ở khóa `yeu_cau_soan`):')
+        for y in L['yeu_cau_soan']:
+            n.append(f"- `{y['id']}` ({y['mode']}): {y['muc_dich']}" + (f" — LẦN TRƯỚC BỊ TỪ CHỐI: {'; '.join(map(str, y.get('loi_lan_truoc') or []))[:200]}" if y.get('loi_lan_truoc') else ''))
     n.append(''); n.append('#### 3. Kết quả truy vết')
     s5 = L['trang_thai_buoc'].get('G5') or {}
     if s5.get('tt') == 'xong':
@@ -734,7 +949,7 @@ def trinh_bay_md(L, duong_dan_view):
         n.append('| Loại liên kết (mạnh → yếu) | Nghĩa là | Số |'); n.append('|---|---|---|')
         n.append(f"| {TEN_CANH['L1']} (L1) | lỗi quét tĩnh thấy trong mã, quét động thấy trên cùng URL, cùng loại lỗi | {sc.get('L1', 0)} cạnh |")
         n.append(f"| {TEN_CANH['D2']} (D2) | hai công cụ quét động khác nhau cùng thấy một loại lỗi trên cùng URL | {dg.get('D2_canh', 0)} cạnh, {dg.get('D2_cum', 0)} cụm |")
-        n.append(f"| {TEN_CANH['D1']} (D1) | lỗi quét động thấy, chỉ ngược về hàm xử lý URL đó trong mã | {dg.get('D1_canh', 0)} cạnh, {dg.get('D1_phat_hien', 0)} phát hiện động ({dg.get('D1_phat_hien_chua_co_L1', 0)} chưa được mã xác nhận) |")
+        n.append(f"| {TEN_CANH['D1']} (D1) | lỗi quét động thấy, chỉ ngược về hàm xử lý URL đó trong mã | {dg.get('D1_canh', 0)} cạnh, {dg.get('D1_phat_hien', 0)} phát hiện động ({dg.get('D1_phat_hien_chua_co_L1', 0)} chưa được mã xác nhận)" + (f"; trong đó theo chuỗi (suy đoán) {dg.get('D1_theo_chuoi_canh', 0)} cạnh" if dg.get('D1_theo_chuoi_canh') else '') + (f"; qua route agent soạn {dg.get('D1_agent_canh', 0)} cạnh" if dg.get('D1_agent_canh') else '') + " |")
         NGHIA = {'L0': 'hai công cụ quét tĩnh khác nhau thấy cùng loại lỗi ở cùng chỗ trong mã', 'L2': 'cùng một tệp chứa bí mật được thấy ở hai pha khác nhau (ví dụ trong mã và lộ ra khi app chạy)',
                  'L3': 'thư viện có lỗ hổng trong tệp phụ thuộc nối với cùng thư viện trong image Docker', 'L4': 'cấu hình sai (Dockerfile, compose) nối với cảnh báo khi container chạy'}
         for m in ('L0', 'L2', 'L3', 'L4'): n.append(f"| {TEN_CANH[m]} ({m}) | {NGHIA[m]} | {sc.get(m, 0)} cạnh |")

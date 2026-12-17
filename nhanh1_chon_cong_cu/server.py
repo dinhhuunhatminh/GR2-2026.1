@@ -318,6 +318,7 @@ def chon_cong_cu(ngan_sach_giay: Optional[float] = None, ngon_ngu: Optional[dict
 
 # ---------------- Decision gateway (PHIEU_GATEWAY.md, 07/12/2026) ----------------
 import gateway as GW                  # noqa: E402
+import build_image as BI              # noqa: E402  (phiếu 11.18)
 
 
 def _mo_trang(duong_dan):
@@ -355,8 +356,8 @@ def gateway_chon_cong_cu(thu_muc_trace: str, ngan_sach_giay: Optional[float] = N
                          framework: Optional[list] = None, thu_vien: Optional[list] = None, chuc_nang_suy_ra: Optional[list] = None,
                          loai_du_an: Optional[str] = None, mo_hinh_xac_suat: str = 'hcl', xu_ly_loi: Optional[dict] = None,
                          ten_image: Optional[list] = None, cho_phep_quet_dong: Optional[bool] = None,
-                         zap_gioi_han_giay: Optional[int] = None, da_xem: Optional[list] = None, ctx: Context = None) -> dict:
-    """MẶC ĐỊNH khi người dùng có repo (thư mục đã thêm vào phiên, đường dẫn, link GitHub) và muốn kiểm tra bảo mật / chọn công cụ: gọi tool này NGAY, kể cả khi chưa có ngân sách (gateway sẽ tự hỏi). thu_muc_trace đặt ngoài repo, ví dụ <X>/nhanh1_<tên>_<lần> khi repo là <X>/src/<tên>. Decision gateway trước khi quét: phân tích repo, kiểm điều kiện từng công cụ, chạy thuật toán chọn (như chon_cong_cu),
+                         zap_gioi_han_giay: Optional[int] = None, da_xem: Optional[list] = None, nguon_ngan_sach: Optional[str] = None, build_image: Optional[bool] = None, ctx: Context = None) -> dict:
+    """ĐIỂM VÀO BẮT BUỘC (bước 1/2) khi người dùng muốn quét / kiểm tra bảo mật một repo: gọi tool này trước; khi quyết định là A hoặc B, gọi tiếp gateway_truy_vet (server truy-vet) với trace_nhanh1=<thu_muc_trace>/gateway_trace.json. Câu hỏi của gateway: hỏi lại người dùng, không tự trả lời. Khi người dùng có repo (thư mục đã thêm vào phiên, đường dẫn, link GitHub) và muốn kiểm tra bảo mật / chọn công cụ: gọi tool này NGAY, kể cả khi chưa có ngân sách (gateway sẽ tự hỏi). thu_muc_trace đặt ngoài repo, ví dụ <X>/nhanh1_<tên>_<lần> khi repo là <X>/src/<tên>. Decision gateway trước khi quét: phân tích repo, kiểm điều kiện từng công cụ, chạy thuật toán chọn (như chon_cong_cu),
     chạy thử lại khi cần (công cụ bị loại vì ngân sách; công cụ Nhánh 2 chưa chạy được) và trả các câu hỏi cho người dùng.
 
     HIỂN THỊ trinh_bay_md NGUYÊN VĂN cho người dùng (khuôn cố định 5 phần), chỉ thêm nhận xét riêng SAU nó và ghi rõ là nhận xét.
@@ -365,16 +366,25 @@ def gateway_chon_cong_cu(thu_muc_trace: str, ngan_sach_giay: Optional[float] = N
     da_xem (mã câu hỏi người dùng chọn giữ nguyên: 'quet_dong', 'image', 'r7', 'r2:<công cụ>'). Mỗi lần gọi thêm một lượt vào
     <thu_muc_trace>/gateway_trace.json và dựng lại <thu_muc_trace>/gateway_view.html. Cây quyết định HIỆN NGAY TRONG KHUNG CHAT (giao diện MCP) dưới mỗi lời gọi.
     Các tham số còn lại giống chon_cong_cu. Tool này KHÔNG chạy quét.
+    nguon_ngan_sach (phiếu 11.5): "nguoi_dung" CHỈ khi người dùng nói con số ngân sách; "uy_quyen" CHỈ khi người dùng nói rõ để agent tự chọn
+    (gateway ghi ⚠️ ủy quyền). Thiếu nguồn → gateway hỏi (C). Không khai "nguoi_dung" cho con số agent tự chọn.
+    build_image=true (phiếu 11.18): trả lời câu hỏi image bằng lựa chọn build — gateway build image từ Dockerfile ở gốc repo ở nền; giữ build_image=true ở các lần gọi sau,
+    gọi lại để xem tiến độ; xong thì ten_image tự điền. Build lỗi: build lại bằng da_xem=[..., "build_lai:<n>"] như câu hỏi ghi.
     """
     tm = os.path.realpath(thu_muc_trace)
     if not any(tm == r or tm.startswith(r + os.sep) for r in ROOTS):
         return {'loi': [f'thu_muc_trace ngoài vùng cho phép: {thu_muc_trace}. Vùng cho phép: {ROOTS}']}
     for ten, v in (('ten_image', ten_image), ('da_xem', da_xem)):
         if v is not None and not isinstance(v, list): return {'loi': [f'{ten} phải là danh sách']}
+    bi = None                                                           # phiếu 11.18: build image ở nền
+    if build_image and not ten_image and duong_dan_repo:
+        bi = BI.xu_ly(tm, os.path.realpath(duong_dan_repo), da_xem or [])
+        if bi.get('tt') == 'xong': ten_image = [bi['ten']]
     if moi_truong_chay is None and cho_phep_quet_dong is True: moi_truong_chay = True   # 10/12 khuya: cho phép quét động (app đang chạy) ⇒ có môi trường chạy thử
     ts = {'ngan_sach_giay': ngan_sach_giay, 'duong_dan_repo': duong_dan_repo, 'ngon_ngu': ngon_ngu, 'chuc_nang': chuc_nang, 'tep': tep,
           'bat_buoc': sorted(bat_buoc or []), 'cam': sorted(cam or []), 'moi_truong_chay': moi_truong_chay, 'muc_nhieu': muc_nhieu,
-          'ten_image': ten_image, 'cho_phep_quet_dong': cho_phep_quet_dong, 'zap_gioi_han_giay': zap_gioi_han_giay, 'da_xem': sorted(da_xem or [])}
+          'ten_image': ten_image, 'cho_phep_quet_dong': cho_phep_quet_dong, 'zap_gioi_han_giay': zap_gioi_han_giay, 'da_xem': sorted(da_xem or []), 'nguon_ngan_sach': nguon_ngan_sach,
+          'build_image': build_image, '_build': bi, '_co_dockerfile': BI.co_dockerfile(os.path.realpath(duong_dan_repo)) if duong_dan_repo else False}
     truoc_tr = GW.doc(tm)
     if truoc_tr and truoc_tr.get('repo') != (duong_dan_repo or '(mô tả tay)'):
         return {'loi': [f"thu_muc_trace đang dùng cho repo khác ({truoc_tr.get('repo')}); chọn thư mục khác"]}
@@ -410,7 +420,7 @@ def gateway_chon_cong_cu(thu_muc_trace: str, ngan_sach_giay: Optional[float] = N
            'chi_dan': 'Hiển thị trinh_bay_md nguyên văn.'
                       + (' Cây quyết định đã hiện ngay dưới lời gọi tool này (giao diện MCP dựng từ trace): KHÔNG viết lại bảng hay số liệu bằng lời; nhận xét riêng (nếu có) ngắn và ghi rõ là nhận xét.' if co_ui else '')
                       + (' Trang theo dõi đã được mở trong trình duyệt của người dùng (tự làm mới mỗi 3 giây); báo người dùng một câu.' if da_mo else '')
-                      + ' Chi tiết đầy đủ của thuật toán (theo pha, điểm mạnh/yếu, ba phương án) có trong chon_cong_cu nếu người dùng hỏi.'}
+                      + ' Chi tiết đầy đủ của thuật toán (theo pha, điểm mạnh/yếu, ba phương án) có trong tệp trace và trang xem.'}
     return GD.ket_qua(tra, {'ten': 'gateway', 'du_lieu': GD.gon(GW.doc(tm)), 'mac_dinh': 'gateway'})
 
 
@@ -423,6 +433,12 @@ def phong_van_du_an() -> str:
             '5) công cụ bắt buộc hoặc bị cấm; 6) có bản chạy thử để quét động không. '
             'Rồi gọi chon_cong_cu và trình bày: công cụ được chọn theo 6 pha DevOps + lý do, công cụ bị loại đáng chú ý + lý do, khoảng trống cần review thủ công.')
 
+
+# Phiếu 11.15: gateway là đường vào bắt buộc; tool lẻ chỉ mở khi GR2_MO_TOOL_LE=1 (gỡ lỗi)
+TOOL_CONG_KHAI = {'gateway_chon_cong_cu'}
+if os.environ.get('GR2_MO_TOOL_LE') != '1':
+    for _t in [x.name for x in mcp._tool_manager.list_tools()]:
+        if _t not in TOOL_CONG_KHAI: mcp.remove_tool(_t)
 
 if __name__ == '__main__':
     mcp.run()

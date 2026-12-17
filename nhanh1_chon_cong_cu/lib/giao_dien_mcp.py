@@ -53,7 +53,8 @@ def mo_ta_client(ctx):
         cp = ctx.session.client_params
         c = cp.capabilities
         return {'client': getattr(cp.clientInfo, 'name', None), 'extensions': sorted(((getattr(c, 'model_extra', None) or {}).get('extensions') or {}).keys()),
-                'experimental': sorted((c.experimental or {}).keys())}
+                'experimental': sorted((c.experimental or {}).keys()),
+                'elicitation': getattr(c, 'elicitation', None) is not None, 'sampling': getattr(c, 'sampling', None) is not None}   # 11.5 (S3)
     except Exception as e:
         return {'loi': type(e).__name__}
 

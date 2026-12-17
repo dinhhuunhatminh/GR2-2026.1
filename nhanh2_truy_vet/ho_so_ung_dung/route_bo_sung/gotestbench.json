@@ -1,0 +1,24 @@
+[
+ {
+  "service": null,
+  "method": "GET",
+  "route": "/unvalidatedRedirect/http.Redirect/query/unsafe",
+  "file": "pkg/servestd/servestd.go",
+  "line_start": 138,
+  "line_end": 150,
+  "nguon": "agent",
+  "doan_khop": "http.Redirect",
+  "ly_do_agent": "sink http.Redirect đăng ký cho route unvalidatedRedirect (unvalidated.RegisterRoutes); VulnerableFnWrapper gọi http.Redirect(w, r, payload, http.StatusFound) với input người dùng; app chạy cmd/std (FR"
+ },
+ {
+  "service": null,
+  "method": "GET",
+  "route": "/unvalidatedRedirect/http.Redirect/query/unsafe",
+  "file": "internal/unvalidated/unvalidated-redirect.go",
+  "line_start": 8,
+  "line_end": 19,
+  "nguon": "agent",
+  "doan_khop": "unvalidatedRedirect",
+  "ly_do_agent": "RegisterRoutes đăng ký route Base unvalidatedRedirect, Inputs query"
+ }
+]

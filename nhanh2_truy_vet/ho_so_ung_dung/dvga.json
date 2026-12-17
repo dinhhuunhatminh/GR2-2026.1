@@ -1,0 +1,18 @@
+{
+ "kieu": "khong",
+ "loai_tru_zap": ".*/start_over.*",
+ "ten": "dvga",
+ "urls": [
+  "/graphql?query=%7Bpastes%7Bid%20title%7D%7D",
+  "/graphql?query=%7Bpaste%28id%3A1%29%7Btitle%20content%7D%7D",
+  "/graphql?query=%7BsystemDebug%28arg%3A%22abc%22%29%7D",
+  "/graphql?query=%7BsystemHealth%7D&pretty=1"
+ ],
+ "zap": "web",
+ "net": "http://agent_dvga_1:5013",
+ "mang": "agent_default",
+ "container": "agent_dvga_1",
+ "host": "http://localhost:5013",
+ "_ghi_chu": "Agent soạn (phiếu 11.3), gateway đã kiểm lược đồ, địa chỉ, đăng nhập thử.",
+ "agent_soan": true
+}

@@ -12,6 +12,7 @@ IMG = {'gitleaks': 'ghcr.io/gitleaks/gitleaks:v8.30.1', 'osv': 'ghcr.io/google/o
 # CodeQL (02/12/2026, CHƯA kiểm chạy thật trong Docker): gói công cụ đã đóng gói (có sẵn bộ truy vấn) tải một lần vào volume Docker `gr2_codeql`.
 CODEQL_BUNDLE_URL = 'https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.20.0/codeql-bundle-linux64.tar.gz'
 CODEQL_VOLUME = 'gr2_codeql'
+GRYPE_DB = ['-v', 'gr2_grype_db:/grype_db', '-e', 'GRYPE_DB_CACHE_DIR=/grype_db']   # 11.9: CSDL grype lưu ở volume Docker, tải lại chỉ khi có bản mới
 CODEQL_NGON_NGU = {'javascript': ('javascript-typescript', 'javascript', 'codeql/javascript-queries'), 'typescript': ('javascript-typescript', 'javascript', 'codeql/javascript-queries'), 'python': ('python', 'python', 'codeql/python-queries')}
 CODEQL_LOC = 'exclude:**/vendor\nexclude:**/node_modules\nexclude:**/test\nexclude:**/tests\nexclude:**/docs\nexclude:**/examples'
 SEMGREP_RULES_REPO = 'https://github.com/semgrep/semgrep-rules.git'
@@ -75,7 +76,7 @@ def ke_hoach(repo, out, cong_cu=None, images=None, rules_dir=None, kics_paths=No
     if 'osv-scanner' in cc:
         add('osv', 'osv-scanner', 'quét tệp khóa/manifest (cần mạng tới osv.dev)', D + ['-v', src, IMG['osv'], 'scan', 'source', '-r', '--no-resolve', '--format', 'json', '/src'], ['osv.json'], ok=(0, 1), stdout='osv.json')
     if 'grype' in cc:
-        add('grype_dir', 'grype', 'pha BUILD: quét cây thư mục', D + ['-v', src, '-v', o, IMG['grype'], 'dir:/src', '-o', 'json=/out/grype_dir.json'], ['grype_dir.json'])
+        add('grype_dir', 'grype', 'pha BUILD: quét cây thư mục', D + GRYPE_DB + ['-v', src, '-v', o, IMG['grype'], 'dir:/src', '-o', 'json=/out/grype_dir.json'], ['grype_dir.json'])
     if 'kics' in cc:
         ex = thu_muc_loai_kics(repo)
         kp = ','.join('/src/' + p.strip('/\\').replace('\\', '/') for p in kics_paths) if kics_paths else '/src'
@@ -111,7 +112,7 @@ def ke_hoach(repo, out, cong_cu=None, images=None, rules_dir=None, kics_paths=No
     for im in (images or []):
         n = ten_tep(im)
         if 'grype' in cc: add(f'pull_{n}', 'grype', f'kéo image {im} (image dựng cục bộ không có trên registry nên mã 1 được chấp nhận; bước quét image sau sẽ báo lỗi nếu image thiếu)', ['docker', 'pull', im], [], ok=(0, 1))
-        if 'grype' in cc: add(f'grype_image_{n}', 'grype', f'pha RELEASE: {im}', D + ['-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', o, IMG['grype'], f'docker:{im}', '-o', f'json=/out/grype_image_{n}.json'], [f'grype_image_{n}.json'])
+        if 'grype' in cc: add(f'grype_image_{n}', 'grype', f'pha RELEASE: {im}', D + GRYPE_DB + ['-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', o, IMG['grype'], f'docker:{im}', '-o', f'json=/out/grype_image_{n}.json'], [f'grype_image_{n}.json'])
         if 'dockle' in cc: add(f'dockle_{n}', 'dockle', f'pha RELEASE: {im}', D + ['-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', o, IMG['dockle'], '-f', 'json', '-o', f'/out/dockle_{n}.json', im], [f'dockle_{n}.json'])
     if not images and ('grype' in cc or 'dockle' in cc): ghi_chu.append('không có danh sách image -> bỏ qua grype-image và dockle (pha RELEASE)')
     return S, ghi_chu

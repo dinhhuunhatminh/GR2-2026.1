@@ -17,7 +17,7 @@ HIEN_TOI_DA = 5          # số Claude đặt (10/12): số dòng mỗi nhóm hi
 MUC = {'Critical': 5, 'High': 4, 'Medium': 3, 'Low': 2, 'Negligible': 1, 'Info': 1, 'Informational': 1, 'Unknown': 0, None: 0}
 TEN_MUC = ['Critical', 'High', 'Medium', 'Low', 'Negligible']
 TEN_HO = {'sqli': 'SQL injection', 'xss': 'XSS', 'cmd': 'Chèn lệnh', 'path': 'Đọc tệp tùy ý / path traversal', 'open_redirect': 'Open redirect',
-          'ssrf': 'SSRF', 'eval': 'Thực thi mã (eval)', 'deserialization': 'Giải tuần tự không an toàn', 'xxe': 'XXE', 'csrf': 'CSRF',
+          'ssrf': 'SSRF', 'eval': 'Thực thi mã (eval)', 'deserialization': 'Giải tuần tự không an toàn', 'xxe': 'XXE', 'csrf': 'CSRF', 'upload': 'Tải tệp không kiểm soát',
           'jwt_secret': 'Bí mật / khóa trong mã', 'info_exposure': 'Lộ thông tin', 'regex': 'Cạn tài nguyên / từ chối dịch vụ', 'access_control': 'Phân quyền',
           'xac_thuc': 'Xác thực', 'validation': 'Kiểm tra đầu vào', 'cors': 'CORS', 'weak_hash': 'Băm yếu', 'insecure_random': 'Ngẫu nhiên yếu',
           'prototype': 'Prototype pollution', 'nosqli': 'NoSQL injection', 'khac': 'Khác'}
@@ -134,9 +134,11 @@ def dung(W, t1=None):
         for r in (dg['routes'] or [dg['anchors'].get('url_route')]):
             k = (dg['family'], r); vd[k]['ma'].add(ma['finding_id']); vd[k]['dong'].add(dg['finding_id']); vd[k]['bang_chung'].add('L1 lỗi trong mã được quét động xác nhận')
     for c in Dg.get('D2', []):
-        k = (c['ho'], c['route']); vd[k]['dong'].update([c['a'], c['b']]); vd[k]['bang_chung'].add('D2 hai công cụ động cùng thấy')
-    d1 = collections.defaultdict(set)
-    for e in Dg.get('D1', []): d1[(e['ho'], e['route'])].add(f"{e['tep']}:{e['dong_bat_dau']} (suy ra từ route map)")
+        k = (c['ho'], c['route']); vd[k]['dong'].update([c['a'], c['b']]); vd[k]['bang_chung'].add('D2 hai công cụ động cùng thấy' + (' (cùng URL; URL không có trong route map)' if c.get('theo_url') else ''))
+    d1 = collections.defaultdict(set); d1_id = collections.defaultdict(set)     # 11.2: d1_id gắn vị trí D1 theo mã phát hiện (D1 theo chuỗi có route = URL)
+    for e in Dg.get('D1', []):
+        nh = f"{e['tep']}:{e['dong_bat_dau']} " + ("(route do agent soạn, gateway đã kiểm có trong mã)" if e.get('agent_soan') else f"(suy ra theo chuỗi '{e.get('doan_khop')}' trong mã, không có route map)" if e.get('theo_chuoi') else '(suy ra từ route map)')
+        d1[(e['ho'], e['route'])].add(nh); d1_id[e['dong']].add(nh)
     for (ho, r), v in vd.items():
         ds = [P[i] for i in v['ma'] | v['dong']]; dung_roi |= v['ma'] | v['dong']
         nhom['sua_ngay'].append({'tieu_de': f"{TEN_HO.get(ho, ho)} · {r}", 'ho': ho, 'route': r, 'so': len(ds), 'muc_max': _muc_max(ds), 'phan_bo': _phan_bo(ds),
@@ -180,7 +182,7 @@ def dung(W, t1=None):
             nhom['nen_xem'].append({**base, 'loai': 'ma_route', 'tieu_de': f"{TEN_HO.get(k[1], k[1])} · {k[2]}", 'ho': k[1], 'ly_do': 'lỗi nằm trong template do hàm xử lý route này hiển thị (lời gọi render trong thân hàm, suy ra từ route map); quét động chưa xác nhận', 'chuoi': {'Trong mã': [the(f) for f in ds]}})
         elif k[0] == 'dong_co_ho':
             nhom['nen_xem'].append({**base, 'loai': 'dong_co_ho', 'tieu_de': f"{TEN_HO.get(k[1], k[1])} · {k[2]}", 'ho': k[1], 'ly_do': 'quét động thấy khi app chạy; chưa có lỗi trong mã khớp (D1: vị trí mã chỉ là suy ra)',
-                                    'chuoi': {'Khi app chạy': [the(f) for f in ds], 'Hàm xử lý route (suy ra)': [{'vi_tri': x} for x in sorted(d1.get((k[1], k[2]), []))]}})
+                                    'chuoi': {'Khi app chạy': [the(f) for f in ds], 'Hàm xử lý route (suy ra)': [{'vi_tri': x} for x in sorted(set(d1.get((k[1], k[2]), set())).union(*[d1_id.get(f['finding_id'], set()) for f in ds]))]}})
         elif k[0] == 'bi_mat':
             nhom['nen_xem'].append({**base, 'tieu_de': 'Bí mật / khóa viết thẳng trong mã', 'ho': 'jwt_secret', 'ly_do': 'bí mật lộ ra không cần route; ai đọc được mã là có', 'chuoi': {'Trong mã': [the(f) for f in ds]}})
         elif k[0] == 'ma_khong_route':

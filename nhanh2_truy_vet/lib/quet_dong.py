@@ -13,14 +13,52 @@ TOKEN = '{{TOKEN}}'
 MAC_DINH_CHO_PHEP = 'crapi-web,localhost'
 
 
-def muc_tieu_cho_phep():
-    return {x.strip().lower() for x in os.environ.get('VSECOPS_ALLOWED_TARGETS', MAC_DINH_CHO_PHEP).split(',') if x.strip()}
+_CACHE_COMPOSE = {'luc': 0.0, 'tap': set()}
+
+
+def _goc_cho_phep():
+    mac_dinh = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..'))
+    return [os.path.normcase(os.path.realpath(p)) for p in os.environ.get('VSECOPS_ALLOWED_ROOTS', mac_dinh).split(os.pathsep) if p]
+
+
+def _trong_goc(duong_dan, goc):
+    if not duong_dan: return False
+    d = os.path.normcase(os.path.realpath(duong_dan))
+    return any(d == g or d.startswith(g.rstrip('\\/') + os.sep) for g in goc)
+
+
+def muc_tieu_compose(moi=False):
+    """(Phiếu 11.2, A1) Tên container + tên dịch vụ của container ĐANG CHẠY dựng bằng docker compose từ thư mục nằm trong VSECOPS_ALLOWED_ROOTS
+    (nhãn com.docker.compose.project.working_dir). Để không phải sửa VSECOPS_ALLOWED_TARGETS + khởi động lại MCP cho mỗi app thử.
+    Chỉ container cục bộ; lỗi docker → tập rỗng. Lưu tạm 20 giây."""
+    import subprocess
+    # 11.4 (S-a): moi=True bỏ qua bộ đệm (vừa bật app xong)
+    if not moi and time.time() - _CACHE_COMPOSE['luc'] < 20: return set(_CACHE_COMPOSE['tap'])
+    tap = set()
+    try:
+        r = subprocess.run(['docker', 'ps', '--format', '{{.Names}}\t{{.Label "com.docker.compose.project.working_dir"}}\t{{.Label "com.docker.compose.service"}}'],
+                           capture_output=True, text=True, timeout=10)
+        goc = _goc_cho_phep()
+        for dong in (r.stdout or '').splitlines():
+            ph = dong.split('\t')
+            if len(ph) >= 2 and _trong_goc(ph[1].strip(), goc):
+                tap.add(ph[0].strip().lower())
+                if len(ph) >= 3 and ph[2].strip(): tap.add(ph[2].strip().lower())
+    except Exception:
+        tap = set()
+    _CACHE_COMPOSE.update(luc=time.time(), tap=tap)
+    return set(tap)
+
+
+def muc_tieu_cho_phep(moi=False):
+    env = {x.strip().lower() for x in os.environ.get('VSECOPS_ALLOWED_TARGETS', MAC_DINH_CHO_PHEP).split(',') if x.strip()}
+    return env | muc_tieu_compose(moi)
 
 
 def kiem_tra_muc_tieu(url):
     h = (urllib.parse.urlparse(url).hostname or '').lower()
     if h not in muc_tieu_cho_phep():
-        raise ValueError(f'Mục tiêu "{h}" không nằm trong danh sách cho phép {sorted(muc_tieu_cho_phep())} (biến môi trường VSECOPS_ALLOWED_TARGETS).')
+        raise ValueError(f'Mục tiêu "{h}" không nằm trong danh sách cho phép {sorted(muc_tieu_cho_phep())} (biến môi trường VSECOPS_ALLOWED_TARGETS, hoặc container đang chạy dựng từ docker compose trong VSECOPS_ALLOWED_ROOTS).')
     return url.rstrip('/')
 
 
@@ -100,7 +138,7 @@ def ke_hoach_dong(out, spec_path, muc_tieu_mang, mang_docker='docker_default', c
     hs = UD.HOSO.get(ung_dung)  # None = crAPI (đường cũ, giữ nguyên)
     D = ['docker', 'run', '--rm', '--network', mang_docker]
     sub = os.path.join(out, '_dong'); o = f'{out}:/out'
-    H = ('Cookie: ' if (hs and hs['kieu'] == 'cookie') else 'Authorization: Bearer ') + TOKEN
+    H = ('Cookie: ' if (hs and hs['kieu'] in ('cookie', 'khong')) else 'Authorization: Bearer ') + TOKEN
 
     def add(i, c, mo_ta, lenh, tep, ok=(0,), doi_ten=None, timeout=None):
         S.append({'id': i, 'cong_cu': c, 'mo_ta': mo_ta, 'lenh': lenh, 'tep_ra': tep, 'ma_chap_nhan': list(ok), 'ghi_stdout': None, 'doi_ten': doi_ten or [], 'timeout': timeout, 'dong': True})
